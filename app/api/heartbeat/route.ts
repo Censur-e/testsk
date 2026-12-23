@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { verifyRobloxRequest } from "@/lib/auth"
-import { upsertPlayers, upsertServer, getPendingCommands, appendLog, getWorld } from "@/lib/store"
+import { upsertPlayers, upsertServer, getPendingCommands, appendLogs, getWorld } from "@/lib/store"
 import type { Player, ServerStats } from "@/lib/types"
 
 // POST /api/heartbeat
@@ -34,15 +34,6 @@ export async function POST(req: Request) {
   const jobId = (body.jobId || body.serverId || "").trim() || (placeId ? `studio-${placeId}` : "studio")
   const players = Array.isArray(body.players) ? body.players : []
 
-  // Les joueurs sont rattaches a CE serveur uniquement
-  await upsertPlayers(players, jobId)
-
-  if (Array.isArray(body.logs)) {
-    for (const l of body.logs.slice(-50)) {
-      if (l?.text && l?.type) await appendLog({ type: l.type, text: l.text }, jobId)
-    }
-  }
-
   const pingValues = players.map((p) => Math.max(0, p.ping || 0))
   const avgPing =
     pingValues.length > 0
@@ -61,12 +52,16 @@ export async function POST(req: Request) {
     memoryMB: body.memoryMB ?? 0,
     lastHeartbeat: Date.now(),
   }
-  await upsertServer(stats)
+  const logs = (Array.isArray(body.logs) ? body.logs.slice(-50) : [])
+    .filter((l) => l && l.text && l.type)
+    .map((l) => ({ type: l.type, text: l.text }))
 
-  // Ce serveur ne recoit que ses commandes + les diffusions
-  const pending = await getPendingCommands(jobId)
-  // Etat du monde propre a ce serveur (applique par le script au demarrage)
-  const world = await getWorld(jobId)
+  // Ecritures independantes lancees en parallele : un aller-retour reseau au
+  // lieu de trois, et les logs partent en un seul INSERT groupe.
+  await Promise.all([upsertServer(stats), upsertPlayers(players, jobId), appendLogs(logs, jobId)])
+
+  // Ce serveur ne recoit que ses commandes + les diffusions, et son etat du monde
+  const [pending, world] = await Promise.all([getPendingCommands(jobId), getWorld(jobId)])
 
   return NextResponse.json({
     ok: true,

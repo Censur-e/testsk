@@ -9,6 +9,11 @@ import { supabaseAdmin } from "@/lib/supabase/admin"
 // chaque visite de l'onglet Integration Roblox.
 const SETTING_KEY = "roblox_server_key"
 
+// Sans cache, la cle etait relue dans Supabase a chaque requete du script
+// Roblox (toutes les 3 s par serveur). Garde en memoire par instance.
+const KEY_CACHE_MS = 60_000
+let cachedKey: { key: string; expiresAt: number } | null = null
+
 export type ServerKeySource = "env" | "database"
 
 function generateServerKey(): string {
@@ -39,14 +44,23 @@ async function writeStoredKey(key: string): Promise<void> {
       { onConflict: "key" },
     )
   if (error) throw new Error(`app_settings: ${error.message}`)
+  cachedKey = { key, expiresAt: Date.now() + KEY_CACHE_MS }
 }
 
 /** Cle active : variable d'environnement si definie, sinon cle persistee. */
 export async function getServerKey(): Promise<{ key: string; source: ServerKeySource } | null> {
   const envKey = process.env.SKYDRIVE_SERVER_KEY
   if (envKey) return { key: envKey, source: "env" }
+  if (cachedKey && cachedKey.expiresAt > Date.now()) {
+    return { key: cachedKey.key, source: "database" }
+  }
   const stored = await readStoredKey()
-  return stored ? { key: stored, source: "database" } : null
+  if (!stored) {
+    cachedKey = null
+    return null
+  }
+  cachedKey = { key: stored, expiresAt: Date.now() + KEY_CACHE_MS }
+  return { key: stored, source: "database" }
 }
 
 /** Cle active, creee et persistee si aucune n'existe encore. */
@@ -65,7 +79,9 @@ export async function ensureServerKey(): Promise<{ key: string; source: ServerKe
   if (error) throw new Error(`app_settings: ${error.message}`)
 
   const stored = await readStoredKey()
-  return { key: stored ?? candidate, source: "database" }
+  const key = stored ?? candidate
+  cachedKey = { key, expiresAt: Date.now() + KEY_CACHE_MS }
+  return { key, source: "database" }
 }
 
 /** Remplace la cle persistee. Sans effet si SKYDRIVE_SERVER_KEY est definie. */

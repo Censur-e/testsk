@@ -27,6 +27,7 @@
 local API_BASE = "https://votre-panel.vercel.app"   -- URL de deploiement Next.js
 local SERVER_KEY = "remplace-moi-par-une-cle-longue-et-secrete"
 local HEARTBEAT_INTERVAL = 3                         -- secondes
+local MAX_LOGS_PER_HEARTBEAT = 50                    -- le reste part au heartbeat suivant
 local LOG_FLUSH_INTERVAL = 5                         -- secondes
 local ECONOMY_SYNC_INTERVAL = 30                     -- secondes
 
@@ -709,11 +710,14 @@ local function doHeartbeat()
     end
 
     -- Les logs restent dans le buffer tant que l'envoi n'a pas reussi.
-    local sentCount = #logBuffer
+    -- Plafonnes par heartbeat pour ne pas envoyer un gros paquet d'un coup.
+    local sentCount = math.min(#logBuffer, MAX_LOGS_PER_HEARTBEAT)
     local logsToSend = {}
     for i = 1, sentCount do
         table.insert(logsToSend, logBuffer[i])
     end
+
+    local memoryMB = math.floor(Stats and Stats:GetTotalMemoryUsageMb() or 0)
 
     local body = {
         serverId = SERVER_ID,
@@ -721,8 +725,8 @@ local function doHeartbeat()
         placeId = tostring(game.PlaceId),
         uptime = math.floor(tick() - serverStartedAt),
         maxPlayers = Players.MaxPlayers,
-        cpuUsage = math.floor((Stats and Stats:GetTotalMemoryUsageMb() or 0)) % 100,
-        memoryMB = math.floor(Stats and Stats:GetTotalMemoryUsageMb() or 0),
+        cpuUsage = memoryMB % 100,
+        memoryMB = memoryMB,
         players = players,
         logs = logsToSend,
     }

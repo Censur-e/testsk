@@ -52,7 +52,7 @@ export function usePlayers(serverId?: string | null) {
 
 export function useTriggers() {
   const { data, error, isLoading } = useSWR<{ triggers: Trigger[] }>("/api/triggers", fetcher, {
-    refreshInterval: 5000,
+    refreshInterval: 8000,
   })
   return { triggers: data?.triggers ?? [], isLoading, error }
 }
@@ -61,7 +61,7 @@ export function useLogs(limit = 100, serverId?: string | null) {
   const { data, error, isLoading } = useSWR<{ logs: ConsoleMessage[] }>(
     scopedKey(`/api/logs?limit=${limit}`, serverId),
     fetcher,
-    { refreshInterval: 2000 },
+    { refreshInterval: 3000 },
   )
   return { logs: data?.logs ?? [], isLoading, error }
 }
@@ -86,7 +86,7 @@ export function useEconomy(serverId: string | null) {
   const { data, error, isLoading } = useSWR<{ economy: EconomyEntry[] }>(
     scopedKey("/api/economy", serverId),
     fetcher,
-    { refreshInterval: 5000 },
+    { refreshInterval: 8000 },
   )
   return { economy: data?.economy ?? [], isLoading, error }
 }
@@ -99,7 +99,7 @@ export function useStats(serverId?: string | null) {
     counts: { players: number; activeTriggers: number; bans: number; commandsLastHour: number }
     avgPing: number
     online: boolean
-  }>(scopedKey("/api/stats", serverId), fetcher, { refreshInterval: 3000 })
+  }>(scopedKey("/api/stats", serverId), fetcher, { refreshInterval: 5000 })
   return { stats: data, isLoading, error }
 }
 
@@ -107,7 +107,7 @@ export function useServers() {
   const { data, error, isLoading, mutate } = useSWR<{ servers: ServerInfo[]; online: number }>(
     "/api/servers",
     fetcher,
-    { refreshInterval: 3000 },
+    { refreshInterval: 5000 },
   )
   return { servers: data?.servers ?? [], online: data?.online ?? 0, isLoading, error, mutate }
 }
@@ -116,7 +116,7 @@ export function useCommands(serverId?: string | null) {
   const { data, error, isLoading } = useSWR<{ commands: Command[] }>(
     scopedKey("/api/commands", serverId),
     fetcher,
-    { refreshInterval: 3000 },
+    { refreshInterval: 4000 },
   )
   return { commands: data?.commands ?? [], isLoading, error }
 }

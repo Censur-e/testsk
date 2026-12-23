@@ -35,6 +35,7 @@ import type {
 
 const LOG_MAX = 500
 const COMMAND_KEEP = 300
+let lastCommandTrimAt = 0
 
 function nowISOTime() {
   return new Date().toTimeString().slice(0, 8)
@@ -214,22 +215,28 @@ function rowToEconomy(r: Record<string, unknown>): EconomyEntry {
 
 // ============ PLAYERS ============
 
+// Un serveur deja constate vide n'a pas besoin d'un DELETE a chaque heartbeat :
+// on retente la purge au plus toutes les 30 s (les orphelins de l'ancienne
+// version mono-serveur sont nettoyes une seule fois dans upsertServer).
+const EMPTY_PLAYERS_RETRY_MS = 30_000
+const emptyPlayersClearedAt = new Map<string, number>()
+
 export async function upsertPlayers(players: Player[], serverId?: string) {
   const sb = supabaseAdmin()
 
-  // Les lignes sans serveur viennent de l'ancienne version mono-serveur : on les purge
-  const purgeOrphans = () => sb.from("live_players").delete().is("server_id", null)
-
   if (players.length === 0) {
-    // Le serveur n'a plus personne : on ne vide que SES joueurs
-    if (serverId) {
-      await sb.from("live_players").delete().eq("server_id", serverId)
-      await purgeOrphans()
-    } else {
+    if (!serverId) {
       await sb.from("live_players").delete().neq("id", "__none__")
+      return
     }
+    const last = emptyPlayersClearedAt.get(serverId) ?? 0
+    if (Date.now() - last < EMPTY_PLAYERS_RETRY_MS) return
+    await sb.from("live_players").delete().eq("server_id", serverId)
+    emptyPlayersClearedAt.set(serverId, Date.now())
     return
   }
+
+  if (serverId) emptyPlayersClearedAt.delete(serverId)
 
   const rows = players.map((p) => playerToRow({ ...p, serverId: serverId ?? p.serverId }))
   const ids = players.map((p) => p.id)
@@ -241,7 +248,6 @@ export async function upsertPlayers(players: Player[], serverId?: string) {
     .delete()
     .not("id", "in", `(${ids.map((i) => `"${i}"`).join(",")})`)
   await (serverId ? del.eq("server_id", serverId) : del)
-  await purgeOrphans()
 }
 
 /** Joueurs en ligne. Sans serverId : tous les serveurs. */
@@ -323,6 +329,29 @@ export async function incrementTriggerCount(id: string) {
 
 // ============ LOGS ============
 
+// Le trim parcourt toute la table (COUNT + DELETE) : on ne le lance pas a chaque
+// insertion, seulement au plus toutes les 15 s.
+const LOG_TRIM_CHECK_MS = 15_000
+let lastLogTrimAt = 0
+
+async function trimLogs(sb: ReturnType<typeof supabaseAdmin>) {
+  if (Date.now() - lastLogTrimAt < LOG_TRIM_CHECK_MS) return
+  lastLogTrimAt = Date.now()
+  const { count } = await sb.from("logs").select("id", { count: "exact", head: true })
+  if (!count || count <= LOG_MAX) return
+  const { data: old } = await sb
+    .from("logs")
+    .select("id")
+    .order("created_at", { ascending: true })
+    .limit(count - LOG_MAX)
+  if (old?.length) {
+    await sb
+      .from("logs")
+      .delete()
+      .in("id", old.map((o) => o.id))
+  }
+}
+
 export async function appendLog(
   msg: Omit<ConsoleMessage, "id" | "time" | "createdAt">,
   serverId?: string,
@@ -334,22 +363,7 @@ export async function appendLog(
     .select()
     .maybeSingle()
 
-  // Garde-fou : trim au-dela de LOG_MAX
-  const { count } = await sb.from("logs").select("id", { count: "exact", head: true })
-  if (count && count > LOG_MAX) {
-    const toDelete = count - LOG_MAX
-    const { data: old } = await sb
-      .from("logs")
-      .select("id")
-      .order("created_at", { ascending: true })
-      .limit(toDelete)
-    if (old?.length) {
-      await sb
-        .from("logs")
-        .delete()
-        .in("id", old.map((o) => o.id))
-    }
-  }
+  await trimLogs(sb)
 
   return data
     ? rowToLog(data)
@@ -360,6 +374,22 @@ export async function appendLog(
         time: nowISOTime(),
         createdAt: Date.now(),
       }
+}
+
+/**
+ * Insertion groupee : un seul INSERT pour tous les logs arrives avec un
+ * heartbeat (au lieu d'une requete + un trim par ligne).
+ */
+export async function appendLogs(
+  msgs: { type: ConsoleMessage["type"]; text: string }[],
+  serverId?: string,
+): Promise<void> {
+  if (msgs.length === 0) return
+  const sb = supabaseAdmin()
+  await sb
+    .from("logs")
+    .insert(msgs.map((m) => ({ type: m.type, text: m.text, server_id: serverId ?? null })))
+  await trimLogs(sb)
 }
 
 /** Logs d'un serveur. Sans serverId : tous les logs. */
@@ -447,6 +477,10 @@ function rowToServer(r: Record<string, unknown>): ServerInfo {
   }
 }
 
+// Serveurs deja rencontres par cette instance : les nettoyages d'heritage ne
+// sont rejoues qu'une fois, pas a chaque heartbeat.
+const seenServers = new Set<string>()
+
 /** Enregistre / rafraichit un serveur (appele a chaque heartbeat). */
 export async function upsertServer(s: ServerStats) {
   const sb = supabaseAdmin()
@@ -462,23 +496,25 @@ export async function upsertServer(s: ServerStats) {
     memory_mb: s.memoryMB,
     last_heartbeat: now,
   }
-  const { data: existing } = await sb
-    .from("servers")
-    .select("server_id")
-    .eq("server_id", s.jobId)
-    .maybeSingle()
-  if (existing) {
-    await sb.from("servers").update(row).eq("server_id", s.jobId)
-  } else {
-    await sb.from("servers").insert({ ...row, first_seen: now })
-    // Ancien script : en Studio, game.JobId vide etait enregistre sous
-    // "unknown". Ce serveur Studio le remplace, on retire la ligne fantome.
-    if (s.jobId.startsWith("studio-")) await deleteServer("unknown")
+  // Un seul UPSERT au lieu d'un SELECT + UPDATE. first_seen n'est pas dans la
+  // liste : Postgres applique son DEFAULT a l'insert et le preserve ensuite.
+  await sb.from("servers").upsert(row, { onConflict: "server_id" })
+
+  if (seenServers.has(s.jobId)) return
+  seenServers.add(s.jobId)
+
+  const cleanups: PromiseLike<unknown>[] = [
+    // Lignes de l'ancienne version mono-serveur (joueurs sans serveur)
+    sb.from("live_players").delete().is("server_id", null),
     // Premier serveur a se connecter : il reprend l'economie historique
     // saisie avant le passage en multi-serveurs (lignes server_id = '').
-    await sb.from("economy").update({ server_id: s.jobId }).eq("server_id", "")
-    await sb.from("economy_transactions").update({ server_id: s.jobId }).eq("server_id", "")
-  }
+    sb.from("economy").update({ server_id: s.jobId }).eq("server_id", ""),
+    sb.from("economy_transactions").update({ server_id: s.jobId }).eq("server_id", ""),
+  ]
+  // Ancien script : en Studio, game.JobId vide etait enregistre sous
+  // "unknown". Ce serveur Studio le remplace, on retire la ligne fantome.
+  if (s.jobId.startsWith("studio-")) cleanups.push(deleteServer("unknown"))
+  await Promise.all(cleanups)
 }
 
 export async function listServers(): Promise<ServerInfo[]> {
@@ -518,21 +554,23 @@ export async function ackCommand(id: string, success: boolean, error?: string) {
     })
     .eq("id", id)
 
-  // Trim : on garde les COMMAND_KEEP plus recentes
+  // Trim : on garde les COMMAND_KEEP plus recentes (verification au plus
+  // toutes les 15 s, pas a chaque acquittement).
+  if (Date.now() - lastCommandTrimAt < LOG_TRIM_CHECK_MS) return
+  lastCommandTrimAt = Date.now()
   const { count } = await sb.from("command_queue").select("id", { count: "exact", head: true })
-  if (count && count > COMMAND_KEEP) {
-    const toDelete = count - COMMAND_KEEP
-    const { data: old } = await sb
+  if (!count || count <= COMMAND_KEEP) return
+  const toDelete = count - COMMAND_KEEP
+  const { data: old } = await sb
+    .from("command_queue")
+    .select("id")
+    .order("created_at", { ascending: true })
+    .limit(toDelete)
+  if (old?.length) {
+    await sb
       .from("command_queue")
-      .select("id")
-      .order("created_at", { ascending: true })
-      .limit(toDelete)
-    if (old?.length) {
-      await sb
-        .from("command_queue")
-        .delete()
-        .in("id", old.map((o) => o.id))
-    }
+      .delete()
+      .in("id", old.map((o) => o.id))
   }
 }
 
