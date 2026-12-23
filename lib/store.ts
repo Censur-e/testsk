@@ -1,14 +1,18 @@
 // Store central Skydrive Panel - PERSISTENT via Supabase
 //
-// Un seul jeu = un seul PlaceId. Toutes les donnees vivent dans Supabase :
-//   - triggers (regles Si/Alors persistantes)
-//   - bans (liste de bannissement persistante, survit au redemarrage du jeu)
-//   - economy (argent des joueurs, meme quand ils sont offline)
-//   - world_state (gravite, jour/nuit, meteo ...) en singleton
-//   - server_state (stats en singleton)
+// Plusieurs serveurs Roblox (un par JobId) tournent en parallele. Les donnees
+// "par serveur" sont identifiees par serverId (= JobId) :
+//   - world_state (gravite, jour/nuit, acces...) : une ligne par serveur
+//   - economy + economy_transactions : un solde par (serveur, joueur)
 //   - live_players (snapshot remplace a chaque heartbeat)
-//   - command_queue (file de commandes panel -> jeu)
-//   - logs (console / chat)
+//   - logs (console / chat du serveur)
+//   - command_queue (file de commandes panel -> jeu, ciblee par serverId)
+//   - servers (une ligne par serveur, rafraichie a chaque heartbeat)
+//
+// Restent globaux au panel :
+//   - triggers (regles Si/Alors)
+//   - bans (compte joueur, valables sur tous les serveurs)
+//   - custom_commands (commandes personnalisees)
 //
 // Toutes les fonctions exportees sont async (IO reseau).
 import { supabaseAdmin } from "./supabase/admin"
@@ -125,6 +129,26 @@ function rowToCommand(r: Record<string, unknown>): Command {
   }
 }
 
+const DEFAULT_WORLD: WorldState = {
+  gravity: 196.2,
+  jumpHeight: 7.2,
+  walkSpeed: 16,
+  timeOfDay: 14,
+  autoCycle: true,
+  weather: "clear",
+  pvpEnabled: true,
+  friendlyFire: false,
+  serverLocked: false,
+  mapClosed: false,
+  maintenanceMode: false,
+  fallDamage: true,
+  slowMotion: 1,
+  maxPlayers: 30,
+}
+
+// Ligne modele : les nouveaux serveurs heritent de ces reglages.
+const WORLD_TEMPLATE_ID = "__default__"
+
 function rowToWorld(r: Record<string, unknown>): WorldState {
   return {
     gravity: Number(r.gravity ?? 196.2),
@@ -144,6 +168,27 @@ function rowToWorld(r: Record<string, unknown>): WorldState {
   }
 }
 
+function worldToRow(w: WorldState, serverId: string) {
+  return {
+    server_id: serverId,
+    gravity: w.gravity,
+    jump_height: w.jumpHeight,
+    walk_speed: w.walkSpeed,
+    time_of_day: w.timeOfDay,
+    auto_cycle: w.autoCycle,
+    weather: w.weather,
+    pvp_enabled: w.pvpEnabled,
+    friendly_fire: w.friendlyFire,
+    server_locked: w.serverLocked,
+    map_closed: w.mapClosed,
+    maintenance_mode: w.maintenanceMode,
+    fall_damage: w.fallDamage,
+    slow_motion: w.slowMotion,
+    max_players: w.maxPlayers,
+    updated_at: new Date().toISOString(),
+  }
+}
+
 function rowToBan(r: Record<string, unknown>): BanRecord {
   return {
     userId: String(r.user_id),
@@ -159,25 +204,11 @@ function rowToEconomy(r: Record<string, unknown>): EconomyEntry {
   return {
     userId: String(r.user_id),
     username: String(r.username),
+    serverId: r.server_id ? String(r.server_id) : undefined,
     balance: Number(r.balance ?? 0),
     totalEarned: Number(r.total_earned ?? 0),
     totalSpent: Number(r.total_spent ?? 0),
     updatedAt: r.updated_at ? new Date(r.updated_at as string).getTime() : Date.now(),
-  }
-}
-
-function rowToStats(r: Record<string, unknown>): ServerStats {
-  return {
-    serverId: String(r.server_id ?? "unknown"),
-    jobId: String(r.job_id ?? "unknown"),
-    placeId: String(r.place_id ?? "unknown"),
-    uptime: Number(r.uptime ?? 0),
-    playerCount: Number(r.player_count ?? 0),
-    maxPlayers: Number(r.max_players ?? 30),
-    avgPing: Number(r.avg_ping ?? 0),
-    cpuUsage: Number(r.cpu_usage ?? 0),
-    memoryMB: Number(r.memory_mb ?? 0),
-    lastHeartbeat: r.last_heartbeat ? new Date(r.last_heartbeat as string).getTime() : 0,
   }
 }
 
@@ -213,9 +244,12 @@ export async function upsertPlayers(players: Player[], serverId?: string) {
   await purgeOrphans()
 }
 
-export async function getPlayers(): Promise<Player[]> {
+/** Joueurs en ligne. Sans serverId : tous les serveurs. */
+export async function getPlayers(serverId?: string): Promise<Player[]> {
   const sb = supabaseAdmin()
-  const { data, error } = await sb.from("live_players").select("*")
+  let q = sb.from("live_players").select("*")
+  if (serverId) q = q.eq("server_id", serverId)
+  const { data, error } = await q
   if (error || !data) return []
   return data.map(rowToPlayer)
 }
@@ -289,11 +323,14 @@ export async function incrementTriggerCount(id: string) {
 
 // ============ LOGS ============
 
-export async function appendLog(msg: Omit<ConsoleMessage, "id" | "time" | "createdAt">) {
+export async function appendLog(
+  msg: Omit<ConsoleMessage, "id" | "time" | "createdAt">,
+  serverId?: string,
+) {
   const sb = supabaseAdmin()
   const { data } = await sb
     .from("logs")
-    .insert({ type: msg.type, text: msg.text })
+    .insert({ type: msg.type, text: msg.text, server_id: serverId ?? null })
     .select()
     .maybeSingle()
 
@@ -325,13 +362,12 @@ export async function appendLog(msg: Omit<ConsoleMessage, "id" | "time" | "creat
       }
 }
 
-export async function listLogs(limit = 100): Promise<ConsoleMessage[]> {
+/** Logs d'un serveur. Sans serverId : tous les logs. */
+export async function listLogs(limit = 100, serverId?: string): Promise<ConsoleMessage[]> {
   const sb = supabaseAdmin()
-  const { data } = await sb
-    .from("logs")
-    .select("*")
-    .order("created_at", { ascending: false })
-    .limit(limit)
+  let q = sb.from("logs").select("*").order("created_at", { ascending: false }).limit(limit)
+  if (serverId) q = q.eq("server_id", serverId)
+  const { data } = await q
   // On veut l'ordre chronologique ascendant dans l'UI
   return (data ?? []).map(rowToLog).reverse()
 }
@@ -363,10 +399,13 @@ export async function enqueueCommand(
     .single()
   if (error || !data) throw new Error(error?.message ?? "enqueue failed")
   if (!opts.quiet) {
-    await appendLog({
-      type: "info",
-      text: `[CMD] ${kind}${opts.targetId ? ` -> ${opts.targetId}` : ""}${opts.serverId ? ` @ ${opts.serverId.slice(0, 8)}` : ""} en file`,
-    })
+    await appendLog(
+      {
+        type: "info",
+        text: `[CMD] ${kind}${opts.targetId ? ` -> ${opts.targetId}` : ""}${opts.serverId ? ` @ ${opts.serverId.slice(0, 8)}` : ""} en file`,
+      },
+      opts.serverId,
+    )
   }
   return rowToCommand(data)
 }
@@ -432,6 +471,10 @@ export async function upsertServer(s: ServerStats) {
     await sb.from("servers").update(row).eq("server_id", s.jobId)
   } else {
     await sb.from("servers").insert({ ...row, first_seen: now })
+    // Premier serveur a se connecter : il reprend l'economie historique
+    // saisie avant le passage en multi-serveurs (lignes server_id = '').
+    await sb.from("economy").update({ server_id: s.jobId }).eq("server_id", "")
+    await sb.from("economy_transactions").update({ server_id: s.jobId }).eq("server_id", "")
   }
 }
 
@@ -445,11 +488,19 @@ export async function listServers(): Promise<ServerInfo[]> {
   return (data ?? []).map(rowToServer)
 }
 
+/** Retire un serveur et toutes les donnees qui lui appartiennent. */
 export async function deleteServer(serverId: string): Promise<boolean> {
   const sb = supabaseAdmin()
   const { error } = await sb.from("servers").delete().eq("server_id", serverId)
   if (error) return false
-  await sb.from("live_players").delete().eq("server_id", serverId)
+  await Promise.all([
+    sb.from("live_players").delete().eq("server_id", serverId),
+    sb.from("world_state").delete().eq("server_id", serverId),
+    sb.from("economy").delete().eq("server_id", serverId),
+    sb.from("economy_transactions").delete().eq("server_id", serverId),
+    sb.from("logs").delete().eq("server_id", serverId),
+    sb.from("command_queue").delete().eq("server_id", serverId),
+  ])
   return true
 }
 
@@ -482,44 +533,54 @@ export async function ackCommand(id: string, success: boolean, error?: string) {
   }
 }
 
-export async function listCommands(limit = 50): Promise<Command[]> {
+/** Commandes recentes. Sans serverId : tous les serveurs. */
+export async function listCommands(limit = 50, serverId?: string): Promise<Command[]> {
   const sb = supabaseAdmin()
-  const { data } = await sb
-    .from("command_queue")
-    .select("*")
-    .order("created_at", { ascending: false })
-    .limit(limit)
+  let q = sb.from("command_queue").select("*").order("created_at", { ascending: false }).limit(limit)
+  if (serverId) q = q.eq("server_id", serverId)
+  const { data } = await q
   return (data ?? []).map(rowToCommand)
 }
 
-// ============ WORLD ============
+// ============ WORLD (par serveur) ============
 
-export async function getWorld(): Promise<WorldState> {
+/**
+ * Etat du monde d'un serveur. Chaque serveur a sa propre ligne ; si elle
+ * n'existe pas encore, elle est creee a partir du modele '__default__'.
+ */
+export async function getWorld(serverId?: string): Promise<WorldState> {
   const sb = supabaseAdmin()
-  const { data } = await sb.from("world_state").select("*").eq("id", 1).maybeSingle()
-  if (!data) {
-    return {
-      gravity: 196.2,
-      jumpHeight: 7.2,
-      walkSpeed: 16,
-      timeOfDay: 14,
-      autoCycle: true,
-      weather: "clear",
-      pvpEnabled: true,
-      friendlyFire: false,
-      serverLocked: false,
-      mapClosed: false,
-      maintenanceMode: false,
-      fallDamage: true,
-      slowMotion: 1,
-      maxPlayers: 30,
-    }
-  }
-  return rowToWorld(data)
+  const key = serverId || WORLD_TEMPLATE_ID
+  const { data } = await sb.from("world_state").select("*").eq("server_id", key).maybeSingle()
+  if (data) return rowToWorld(data)
+  if (!serverId) return DEFAULT_WORLD
+
+  const { data: template } = await sb
+    .from("world_state")
+    .select("*")
+    .eq("server_id", WORLD_TEMPLATE_ID)
+    .maybeSingle()
+  const base = template ? rowToWorld(template) : DEFAULT_WORLD
+
+  const { data: created } = await sb
+    .from("world_state")
+    .upsert(worldToRow(base, serverId), { onConflict: "server_id", ignoreDuplicates: true })
+    .select()
+    .maybeSingle()
+  if (created) return rowToWorld(created)
+
+  const { data: existing } = await sb
+    .from("world_state")
+    .select("*")
+    .eq("server_id", serverId)
+    .maybeSingle()
+  return existing ? rowToWorld(existing) : base
 }
 
-export async function updateWorld(patch: Partial<WorldState>): Promise<WorldState> {
+export async function updateWorld(serverId: string, patch: Partial<WorldState>): Promise<WorldState> {
   const sb = supabaseAdmin()
+  // S'assure que la ligne du serveur existe avant l'update
+  await getWorld(serverId)
   const snake: Record<string, unknown> = { updated_at: new Date().toISOString() }
   if (patch.gravity !== undefined) snake.gravity = patch.gravity
   if (patch.jumpHeight !== undefined) snake.jump_height = patch.jumpHeight
@@ -536,8 +597,8 @@ export async function updateWorld(patch: Partial<WorldState>): Promise<WorldStat
   if (patch.slowMotion !== undefined) snake.slow_motion = patch.slowMotion
   if (patch.maxPlayers !== undefined) snake.max_players = patch.maxPlayers
 
-  await sb.from("world_state").update(snake).eq("id", 1)
-  return getWorld()
+  await sb.from("world_state").update(snake).eq("server_id", serverId)
+  return getWorld(serverId)
 }
 
 // ============ BANS ============
@@ -580,18 +641,22 @@ export async function isBanned(userId: string): Promise<BanRecord | undefined> {
   return b
 }
 
-// ============ ECONOMY ============
+// ============ ECONOMY (par serveur) ============
 
-export async function listEconomy(): Promise<EconomyEntry[]> {
+/** Comptes economiques d'un serveur. Sans serverId : tous les serveurs. */
+export async function listEconomy(serverId?: string): Promise<EconomyEntry[]> {
   const sb = supabaseAdmin()
-  const { data } = await sb.from("economy").select("*").order("balance", { ascending: false })
+  let q = sb.from("economy").select("*").order("balance", { ascending: false })
+  if (serverId) q = q.eq("server_id", serverId)
+  const { data } = await q
   return (data ?? []).map(rowToEconomy)
 }
 
-export async function upsertEconomyBulk(entries: EconomyEntry[]) {
+export async function upsertEconomyBulk(serverId: string, entries: EconomyEntry[]) {
   if (entries.length === 0) return
   const sb = supabaseAdmin()
   const rows = entries.map((e) => ({
+    server_id: serverId,
     user_id: e.userId,
     username: e.username,
     balance: e.balance,
@@ -599,21 +664,28 @@ export async function upsertEconomyBulk(entries: EconomyEntry[]) {
     total_spent: e.totalSpent,
     updated_at: new Date().toISOString(),
   }))
-  await sb.from("economy").upsert(rows, { onConflict: "user_id" })
+  await sb.from("economy").upsert(rows, { onConflict: "server_id,user_id" })
 }
 
 export async function adjustBalance(
+  serverId: string,
   userId: string,
   username: string,
   delta: number,
   reason?: string,
 ): Promise<EconomyEntry> {
   const sb = supabaseAdmin()
-  const { data } = await sb.from("economy").select("*").eq("user_id", userId).maybeSingle()
+  const { data } = await sb
+    .from("economy")
+    .select("*")
+    .eq("server_id", serverId)
+    .eq("user_id", userId)
+    .maybeSingle()
   const existing = data ? rowToEconomy(data) : null
   const next: EconomyEntry = {
     userId,
     username,
+    serverId,
     balance: (existing?.balance ?? 0) + delta,
     totalEarned: (existing?.totalEarned ?? 0) + (delta > 0 ? delta : 0),
     totalSpent: (existing?.totalSpent ?? 0) + (delta < 0 ? Math.abs(delta) : 0),
@@ -621,6 +693,7 @@ export async function adjustBalance(
   }
   await sb.from("economy").upsert(
     {
+      server_id: serverId,
       user_id: next.userId,
       username: next.username,
       balance: next.balance,
@@ -628,9 +701,10 @@ export async function adjustBalance(
       total_spent: next.totalSpent,
       updated_at: new Date().toISOString(),
     },
-    { onConflict: "user_id" },
+    { onConflict: "server_id,user_id" },
   )
   await sb.from("economy_transactions").insert({
+    server_id: serverId,
     user_id: userId,
     username,
     delta,
@@ -904,9 +978,23 @@ export async function runCleanup(config: CleanupConfig): Promise<CleanupResult[]
   return results
 }
 
-export async function getStats(): Promise<ServerStats | null> {
+/** Statistiques d'un serveur (ou du serveur le plus recent). */
+export async function getStats(serverId?: string): Promise<ServerStats | null> {
   const sb = supabaseAdmin()
-  const { data } = await sb.from("server_state").select("*").eq("id", 1).maybeSingle()
-  if (!data || !data.last_heartbeat) return null
-  return rowToStats(data)
+  let q = sb.from("servers").select("*").order("last_heartbeat", { ascending: false }).limit(1)
+  if (serverId) q = q.eq("server_id", serverId)
+  const { data } = await q.maybeSingle()
+  if (!data) return null
+  return {
+    serverId: String(data.server_id),
+    jobId: String(data.server_id),
+    placeId: String(data.place_id ?? ""),
+    uptime: Number(data.uptime ?? 0),
+    playerCount: Number(data.player_count ?? 0),
+    maxPlayers: Number(data.max_players ?? 30),
+    avgPing: Number(data.avg_ping ?? 0),
+    cpuUsage: Number(data.cpu_usage ?? 0),
+    memoryMB: Number(data.memory_mb ?? 0),
+    lastHeartbeat: data.last_heartbeat ? new Date(data.last_heartbeat as string).getTime() : 0,
+  }
 }

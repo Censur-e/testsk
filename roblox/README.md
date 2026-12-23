@@ -29,28 +29,35 @@ Ce document decrit comment connecter le panel Next.js au jeu Roblox.
 Toutes les routes vivent dans `/app/api/*`. Les routes marquees RBLX doivent
 inclure l'en-tete `x-skydrive-key: <SKYDRIVE_SERVER_KEY>`.
 
+Un serveur = un JobId Roblox. Les donnees par serveur (monde, economie, joueurs,
+logs, commandes) sont filtrees avec `?serverId=<JobId>` en GET, et `serverId`
+dans le corps JSON des POST/PATCH. Sans `serverId`, les GET renvoient toutes les
+donnees (vue globale) ; les ecritures scopees refusent l'absence de `serverId`.
+
 | Route                       | Method | Qui ?     | Description                                             |
 |-----------------------------|--------|-----------|---------------------------------------------------------|
-| `/api/heartbeat`            | POST   | RBLX      | Envoie joueurs+logs+stats, recoit commandes en attente  |
-| `/api/commands`             | GET    | RBLX/Panel | `?pending=1` pour Roblox, sinon historique pour panel   |
-| `/api/commands`             | POST   | Panel     | Enqueue une commande (kick, ban, set_world, etc.)       |
+| `/api/heartbeat`            | POST   | RBLX      | Envoie joueurs+logs+stats, recoit commandes + `world`   |
+| `/api/commands`             | GET    | RBLX/Panel | `?pending=1` pour Roblox, sinon historique (`?serverId`)|
+| `/api/commands`             | POST   | Panel     | Enqueue une commande (`serverId` cible, absent = tous)  |
 | `/api/commands/ack`         | POST   | RBLX      | Acknowledge les commandes executees                     |
-| `/api/players`              | GET    | Panel     | Liste des joueurs en ligne (dernier heartbeat)          |
-| `/api/triggers`             | GET    | Panel     | Triggers sauvegardes                                    |
+| `/api/players`              | GET    | Panel     | Joueurs en ligne (`?serverId=` pour un serveur)         |
+| `/api/triggers`             | GET    | Panel     | Triggers sauvegardes (globaux au panel)                 |
 | `/api/triggers`             | POST   | Panel     | Cree un trigger                                         |
 | `/api/triggers/[id]`        | PATCH  | Panel     | Active/desactive/modifie                                |
 | `/api/triggers/[id]`        | DELETE | Panel     | Supprime                                                |
-| `/api/world`                | GET    | Panel/RBLX| Etat du monde (physique, meteo)                         |
-| `/api/world`                | PATCH  | Panel     | Modifie + enqueue set_world                             |
-| `/api/bans`                 | GET    | Panel     | Liste des bans actifs                                   |
+| `/api/world`                | GET    | Panel     | Etat du monde d'un serveur (`?serverId=`)               |
+| `/api/world`                | PATCH  | Panel     | `?serverId=` obligatoire : modifie + enqueue set_world  |
+| `/api/bans`                 | GET    | Panel     | Liste des bans actifs (globaux)                         |
 | `/api/bans`                 | POST   | Panel     | Cree un ban + enqueue kick                              |
 | `/api/bans`                 | DELETE | Panel     | `?userId=X` pour unban                                  |
-| `/api/economy`              | GET    | Panel     | Comptes economiques                                     |
-| `/api/economy`              | POST   | RBLX/Panel| `{bulk:[...]}` sync, ou `{userId,delta}` ajustement     |
-| `/api/logs`                 | GET    | Panel     | Logs recents (`?limit=N`)                               |
-| `/api/logs`                 | POST   | RBLX      | Stream de logs additionnels                             |
-| `/api/execute`              | POST   | Panel     | Envoie du Lua a executer via loadstring                 |
-| `/api/stats`                | GET    | Panel     | Statistiques agregees pour le dashboard                 |
+| `/api/economy`              | GET    | Panel     | Comptes economiques d'un serveur (`?serverId=`)         |
+| `/api/economy`              | POST   | RBLX/Panel| `{serverId, bulk}` sync, ou `{serverId, userId, delta}` |
+| `/api/logs`                 | GET    | Panel     | Logs recents (`?limit=N&serverId=`)                     |
+| `/api/logs`                 | POST   | RBLX      | `{serverId, entries}` stream de logs                    |
+| `/api/execute`              | POST   | Panel     | `{serverId, code}` : Lua a executer via loadstring      |
+| `/api/stats`                | GET    | Panel     | Statistiques agregees (`?serverId=` pour un serveur)    |
+| `/api/servers`              | GET    | Panel     | Tous les serveurs (JobId) connus + statut en ligne      |
+| `/api/servers`              | DELETE | Panel     | `?id=<JobId>` retire un serveur et ses donnees          |
 
 ## Configuration
 

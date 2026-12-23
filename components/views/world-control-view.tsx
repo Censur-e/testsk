@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
-import { cn } from "@/lib/utils"
+import { cn, shortJobId } from "@/lib/utils"
 import type { WorldState } from "@/lib/types"
 import { patchWorld, sendCommand, useWorld, useCustomCommands } from "@/lib/api"
+import { useActiveServer } from "@/lib/active-server"
 import { PromptDialog, type PromptField } from "@/components/prompt-dialog"
 import { CustomCommandButton } from "@/components/custom-command-button"
 import {
@@ -56,7 +57,8 @@ type PromptConf = {
 }
 
 export function WorldControlView() {
-  const { world, isLoading } = useWorld()
+  const { activeServerId } = useActiveServer()
+  const { world, isLoading } = useWorld(activeServerId)
   const { commands: customCmds } = useCustomCommands("world")
   const enabledCustom = customCmds.filter((c) => c.enabled)
   // Etat local pour sliders (optimistic). Sync quand le world arrive.
@@ -68,8 +70,9 @@ export function WorldControlView() {
   }, [world])
 
   const apply = (patch: Partial<WorldState>, toastMsg?: string) => {
+    if (!activeServerId) return
     setLocal((prev) => ({ ...prev, ...patch }))
-    patchWorld(patch)
+    patchWorld(activeServerId, patch)
       .then(() => {
         if (toastMsg) toast.success(toastMsg, { description: "Applique en jeu au prochain heartbeat." })
       })
@@ -102,6 +105,7 @@ export function WorldControlView() {
       ],
       run: async (v) => {
         await sendCommand("announce", {
+          serverId: activeServerId ?? undefined,
           payload: { message: v.message, durationSec: Number(v.durationSec || 8) },
           issuedBy: "Panel",
         })
@@ -134,6 +138,7 @@ export function WorldControlView() {
       ],
       run: async (v) => {
         await sendCommand("kick_all", {
+          serverId: activeServerId ?? undefined,
           payload: { reason: v.reason, keepAdmins: v.keepAdmins === "true" },
           issuedBy: "Panel",
         })
@@ -164,6 +169,7 @@ export function WorldControlView() {
       ],
       run: async (v) => {
         await sendCommand("server_shutdown", {
+          serverId: activeServerId ?? undefined,
           payload: { reason: v.reason, countdownSec: Number(v.countdownSec || 10) },
           issuedBy: "Panel",
         })
@@ -194,6 +200,7 @@ export function WorldControlView() {
       ],
       run: async (v) => {
         await sendCommand("server_restart", {
+          serverId: activeServerId ?? undefined,
           payload: { reason: v.reason, countdownSec: Number(v.countdownSec || 30) },
           issuedBy: "Panel",
         })
@@ -217,7 +224,8 @@ export function WorldControlView() {
       ],
       run: async (v) => {
         const max = Math.max(1, Math.min(100, Number(v.max)))
-        await patchWorld({ maxPlayers: max })
+        if (!activeServerId) throw new Error("Aucun serveur actif")
+        await patchWorld(activeServerId, { maxPlayers: max })
         return { msg: `Maximum reglé a ${max} joueurs` }
       },
     },
@@ -231,7 +239,8 @@ export function WorldControlView() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Controle du Monde</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Physique, cycle jour/nuit et options serveur en direct.
+            Physique, cycle jour/nuit et options du serveur{" "}
+            <span className="font-mono text-foreground/70">JobId-{shortJobId(activeServerId)}</span> en direct.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -548,7 +557,12 @@ export function WorldControlView() {
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
             {enabledCustom.map((c) => (
-              <CustomCommandButton key={c.id} command={c} variant="grid" />
+              <CustomCommandButton
+                key={c.id}
+                command={c}
+                serverId={activeServerId ?? undefined}
+                variant="grid"
+              />
             ))}
           </div>
         </div>

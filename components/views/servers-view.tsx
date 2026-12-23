@@ -3,7 +3,8 @@
 import { useMemo, useState } from "react"
 import type { Player, ServerInfo } from "@/lib/types"
 import { useServers, usePlayers, sendCommand, removeServer } from "@/lib/api"
-import { cn } from "@/lib/utils"
+import { useActiveServer } from "@/lib/active-server"
+import { cn, shortJobId } from "@/lib/utils"
 import { PromptDialog, type PromptField } from "@/components/prompt-dialog"
 import { PlayerSlideOver } from "@/components/player-slide-over"
 import {
@@ -49,7 +50,7 @@ function fmtAgo(ts: number) {
 }
 
 function shortId(id: string) {
-  return id ? id.slice(0, 8) : "--------"
+  return id ? shortJobId(id) : "--------"
 }
 
 function pingTone(ping: number) {
@@ -114,18 +115,16 @@ const actionConfig: Record<
 }
 
 export function ServersView() {
-  const { servers, online, isLoading } = useServers()
+  const { servers, isLoading } = useServers()
   const { players } = usePlayers()
+  // Le serveur actif est partage avec tout le panel (selecteur du header).
+  const { activeServerId: activeId, activeServer, setActiveServerId } = useActiveServer()
 
   const [query, setQuery] = useState("")
-  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selectedPlayer, setSelectedPlayer] = useState<Player | null>(null)
   const [copied, setCopied] = useState(false)
   const [pending, setPending] = useState<{ type: ServerAction; serverId: string } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-
-  const activeId = selectedId ?? servers[0]?.serverId ?? null
-  const activeServer = servers.find((s) => s.serverId === activeId) ?? null
   const activePlayers = useMemo(
     () => players.filter((p) => p.serverId === activeId),
     [players, activeId],
@@ -197,7 +196,6 @@ export function ServersView() {
     setBusy(serverId)
     try {
       await removeServer(serverId)
-      if (activeId === serverId) setSelectedId(null)
     } finally {
       setBusy(null)
     }
@@ -246,7 +244,7 @@ export function ServersView() {
                         <li key={p.id}>
                           <button
                             onClick={() => {
-                              if (p.serverId) setSelectedId(p.serverId)
+                              if (p.serverId) setActiveServerId(p.serverId)
                               setSelectedPlayer(p)
                               setQuery("")
                             }}
@@ -321,7 +319,7 @@ export function ServersView() {
                 {servers.map((s) => (
                   <li key={s.serverId}>
                     <button
-                      onClick={() => setSelectedId(s.serverId)}
+                      onClick={() => setActiveServerId(s.serverId)}
                       className={cn(
                         "w-full px-4 py-3.5 text-left transition-colors relative",
                         activeId === s.serverId ? "bg-primary/[0.08]" : "hover:bg-white/[0.03]",
@@ -389,7 +387,7 @@ export function ServersView() {
                     <div className="flex items-center gap-2">
                       <Server className="h-4 w-4 text-primary" />
                       <span className="text-[10px] uppercase tracking-wider text-muted-foreground font-medium">
-                        Serveur selectionne
+                        Serveur actif du panel
                       </span>
                     </div>
                     <div className="flex items-center gap-2 mt-2">

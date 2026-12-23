@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import { adjustMoney, sendCommand, useEconomy, usePlayers } from "@/lib/api"
+import { useActiveServer } from "@/lib/active-server"
+import { shortJobId } from "@/lib/utils"
 import {
   Coins,
   TrendingUp,
@@ -18,8 +20,9 @@ import {
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 
 export function EconomyView() {
-  const { economy, isLoading } = useEconomy()
-  const { players } = usePlayers()
+  const { activeServerId } = useActiveServer()
+  const { economy, isLoading } = useEconomy(activeServerId)
+  const { players } = usePlayers(activeServerId)
   const [amount, setAmount] = useState("1000")
   const [target, setTarget] = useState("all")
 
@@ -47,10 +50,16 @@ export function EconomyView() {
       return
     }
 
+    if (!activeServerId) {
+      toast.error("Aucun serveur actif")
+      return
+    }
+
     try {
       if (target === "all") {
-        // Broadcast: injection globale via commande set_money ciblant *
+        // Broadcast: injection a tous les joueurs du serveur selectionne
         await sendCommand("set_money", {
+          serverId: activeServerId,
           targetId: "*",
           payload: { delta: amt, reason: "Injection globale (Panel)" },
           issuedBy: "Panel",
@@ -64,7 +73,7 @@ export function EconomyView() {
           toast.error("Joueur introuvable")
           return
         }
-        await adjustMoney(player.id, player.username, amt, "Injection (Panel)")
+        await adjustMoney(activeServerId, player.id, player.username, amt, "Injection (Panel)")
         toast.success(`$${amt.toLocaleString("fr-FR")} injectes`, {
           description: `Vers ${target}.`,
         })
@@ -79,7 +88,9 @@ export function EconomyView() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Economie</h1>
         <p className="text-sm text-muted-foreground mt-1">
-          Gerez la monnaie virtuelle - persistee cote API (a synchroniser avec DataStore Roblox).
+          Monnaie virtuelle du serveur{" "}
+          <span className="font-mono text-foreground/70">JobId-{shortJobId(activeServerId)}</span> - persistee
+          cote API (synchronisee avec le DataStore Roblox).
         </p>
       </div>
 
@@ -278,6 +289,7 @@ export function EconomyView() {
                   desc: "Kit de depart a tous",
                   run: () =>
                     sendCommand("broadcast", {
+                      serverId: activeServerId ?? undefined,
                       targetId: "*",
                       payload: { action: "kit_starter" },
                       issuedBy: "Panel",
@@ -289,6 +301,7 @@ export function EconomyView() {
                   desc: "$500 a chaque joueur",
                   run: () =>
                     sendCommand("set_money", {
+                      serverId: activeServerId ?? undefined,
                       targetId: "*",
                       payload: { delta: 500, reason: "Bonus journalier" },
                       issuedBy: "Panel",
@@ -300,6 +313,7 @@ export function EconomyView() {
                   desc: "Retire 10% a tous",
                   run: () =>
                     sendCommand("set_money", {
+                      serverId: activeServerId ?? undefined,
                       targetId: "*",
                       payload: { multiplier: 0.9, reason: "Taxe globale" },
                       issuedBy: "Panel",

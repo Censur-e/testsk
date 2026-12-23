@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server"
 import { verifyRobloxRequest } from "@/lib/auth"
-import { upsertPlayers, upsertServer, getPendingCommands, appendLog } from "@/lib/store"
+import { upsertPlayers, upsertServer, getPendingCommands, appendLog, getWorld } from "@/lib/store"
 import type { Player, ServerStats } from "@/lib/types"
 
 // POST /api/heartbeat
 // Appele par chaque serveur Roblox toutes les ~3 secondes.
 // Chaque serveur est identifie par son JobId et ne voit que ses commandes.
 export async function POST(req: Request) {
-  const auth = verifyRobloxRequest(req)
+  const auth = await verifyRobloxRequest(req)
   if (auth) return auth
 
   let body: {
@@ -36,7 +36,7 @@ export async function POST(req: Request) {
 
   if (Array.isArray(body.logs)) {
     for (const l of body.logs.slice(-50)) {
-      if (l?.text && l?.type) await appendLog({ type: l.type, text: l.text })
+      if (l?.text && l?.type) await appendLog({ type: l.type, text: l.text }, jobId)
     }
   }
 
@@ -62,11 +62,14 @@ export async function POST(req: Request) {
 
   // Ce serveur ne recoit que ses commandes + les diffusions
   const pending = await getPendingCommands(jobId)
+  // Etat du monde propre a ce serveur (applique par le script au demarrage)
+  const world = await getWorld(jobId)
 
   return NextResponse.json({
     ok: true,
     receivedAt: Date.now(),
     serverId: jobId,
     commands: pending,
+    world,
   })
 }

@@ -13,6 +13,7 @@ type Props = {
   command: CustomCommand
   targetId?: string
   targetLabel?: string
+  serverId?: string
   variant?: "grid" | "row"
   className?: string
 }
@@ -26,6 +27,7 @@ export function CustomCommandButton({
   command,
   targetId,
   targetLabel,
+  serverId,
   variant = "grid",
   className,
 }: Props) {
@@ -40,7 +42,7 @@ export function CustomCommandButton({
   const execute = async (values: Record<string, string>) => {
     setSending(true)
     try {
-      await runCustomCommand(command, values, targetId)
+      await runCustomCommand(command, values, targetId, serverId)
       toast.success(`"${command.name}" envoyee`, {
         description: targetLabel
           ? `Cible : ${targetLabel} - execution au prochain heartbeat`

@@ -3,7 +3,8 @@
 import { useState } from "react"
 import type { Player } from "@/lib/types"
 import { usePlayers } from "@/lib/api"
-import { cn } from "@/lib/utils"
+import { useActiveServer } from "@/lib/active-server"
+import { cn, shortJobId } from "@/lib/utils"
 import { Search, Filter, Heart, Shield, Wifi, ChevronRight, Loader2, ServerOff } from "lucide-react"
 import { PlayerSlideOver } from "@/components/player-slide-over"
 
@@ -35,7 +36,8 @@ function healthColor(hp: number) {
 export function PlayersView() {
   const [selected, setSelected] = useState<Player | null>(null)
   const [query, setQuery] = useState("")
-  const { players, isLoading } = usePlayers()
+  const { activeServerId } = useActiveServer()
+  const { players, isLoading } = usePlayers(activeServerId)
 
   const filtered = players.filter((p) => p.username.toLowerCase().includes(query.toLowerCase()))
 
@@ -47,7 +49,7 @@ export function PlayersView() {
             <h1 className="text-2xl font-semibold tracking-tight">Player Hub</h1>
             <p className="text-sm text-muted-foreground mt-1">
               {players.length > 0
-                ? `${filtered.length} joueurs connectes - Cliquez pour gerer`
+                ? `${filtered.length} joueurs connectes sur JobId-${shortJobId(activeServerId)} - Cliquez pour gerer`
                 : "En attente du heartbeat du serveur Roblox..."}
             </p>
           </div>

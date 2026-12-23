@@ -16,6 +16,7 @@ import {
   MessageSquare,
 } from "lucide-react"
 import { executeLua, sendCommand, useLogs, useStats } from "@/lib/api"
+import { useActiveServer } from "@/lib/active-server"
 import type { ConsoleMessage } from "@/lib/types"
 
 const DEFAULT_SCRIPT = `-- Skydrive Panel - Lua Executor
@@ -65,8 +66,9 @@ export function ExecutorView() {
   const [executing, setExecuting] = useState(false)
   const [particles, setParticles] = useState<{ id: number; x: number; y: number }[]>([])
   const [pendingInput, setPendingInput] = useState("")
-  const { logs } = useLogs(150)
-  const { stats } = useStats()
+  const { activeServerId } = useActiveServer()
+  const { logs } = useLogs(150, activeServerId)
+  const { stats } = useStats(activeServerId)
   const consoleRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -89,8 +91,14 @@ export function ExecutorView() {
     setParticles(newParticles)
     setTimeout(() => setParticles([]), 1000)
 
+    if (!activeServerId) {
+      setExecuting(false)
+      toast.error("Aucun serveur actif")
+      return
+    }
+
     try {
-      await executeLua(code, "Panel")
+      await executeLua(activeServerId, code, "Panel")
       toast.success("Script envoye", {
         description: "Sera execute via loadstring au prochain poll Roblox. N'oubliez pas d'activer LoadStringEnabled.",
       })
@@ -108,6 +116,7 @@ export function ExecutorView() {
     if (!val) return
     try {
       await sendCommand("broadcast", {
+        serverId: activeServerId ?? undefined,
         targetId: "*",
         payload: { message: val },
         issuedBy: "Panel",

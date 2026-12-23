@@ -294,9 +294,11 @@ const promptConfigs: Record<string, PromptConfig> = {
     execute: async (p, v) => {
       const delta = Number(v.amount)
       if (!Number.isFinite(delta) || delta === 0) throw new Error("Montant invalide")
-      await adjustMoney(p.id, p.username, delta, v.reason || undefined)
+      if (!p.serverId) throw new Error("Serveur du joueur inconnu")
+      await adjustMoney(p.serverId, p.id, p.username, delta, v.reason || undefined)
       await sendCommand("give_money", {
         targetId: p.id,
+        serverId: p.serverId,
         payload: { amount: delta, reason: v.reason },
         issuedBy: "Panel",
       })
@@ -475,7 +477,12 @@ export function PlayerSlideOver({ player, allPlayers = [], onClose }: Props) {
     if (!player) return
     setSending(kind)
     try {
-      await sendCommand(kind, { targetId: player.id, payload, issuedBy: "Panel" })
+      await sendCommand(kind, {
+        targetId: player.id,
+        serverId: player.serverId,
+        payload,
+        issuedBy: "Panel",
+      })
       const suffix = actionLabels[kind] ?? "a ete cible"
       toast.success(`${player.username} ${suffix}`, {
         description: "Execute au prochain heartbeat.",
@@ -495,6 +502,7 @@ export function PlayerSlideOver({ player, allPlayers = [], onClose }: Props) {
     try {
       await sendCommand("remove_item", {
         targetId: player.id,
+        serverId: player.serverId,
         payload: { itemId },
         issuedBy: "Panel",
       })
@@ -753,6 +761,7 @@ export function PlayerSlideOver({ player, allPlayers = [], onClose }: Props) {
                             command={c}
                             targetId={player.id}
                             targetLabel={player.username}
+                            serverId={player.serverId}
                             variant="grid"
                           />
                         ))}

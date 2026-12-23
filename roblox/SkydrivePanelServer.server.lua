@@ -51,6 +51,9 @@ local mutedPlayers: {[number]: boolean} = {}
 local frozenPlayers: {[number]: boolean} = {}
 local serverStartedAt = tick()
 local lastHeartbeatOk = true
+local lastHeartbeatWarnAt = 0
+local worldSynced = false
+local HEARTBEAT_WARN_INTERVAL = 60
 
 --===================== HELPERS =====================
 
@@ -62,6 +65,21 @@ local function log(logType: string, text: string)
     end
 end
 
+local function truncate(text: any, maxLen: number): string
+    local out = tostring(text or "")
+    if #out <= maxLen then return out end
+    return string.sub(out, 1, maxLen) .. "..."
+end
+
+local function decodeJson(raw: any): (boolean, any?)
+    local ok, decoded = pcall(HttpService.JSONDecode, raw or "")
+    if ok then return true, decoded end
+    return false, nil
+end
+
+-- Renvoie (true, reponse) si l'appel a reussi, sinon (false, message lisible).
+-- RequestAsync ne leve pas d'erreur sur les statuts 4xx/5xx : sans lire
+-- StatusCode nous-memes, l'echec s'affiche seulement comme "table: 0x...".
 local function httpRequest(path: string, method: string, body: any?): (boolean, any?)
     local url = API_BASE .. path
     local headers = {
@@ -69,35 +87,62 @@ local function httpRequest(path: string, method: string, body: any?): (boolean, 
         ["x-skydrive-key"] = SERVER_KEY,
     }
 
-    local ok, result = pcall(function()
-        if method == "GET" then
-            return HttpService:GetAsync(url, false, headers)
-        else
-            local encoded = body and HttpService:JSONEncode(body) or "{}"
-            return HttpService:RequestAsync({
-                Url = url,
-                Method = method,
-                Headers = headers,
-                Body = encoded,
-            })
-        end
-    end)
-
-    if not ok then
-        return false, result
-    end
-
     if method == "GET" then
-        local decoded = HttpService:JSONDecode(result)
+        local ok, result = pcall(HttpService.GetAsync, HttpService, url, false, headers)
+        if not ok then return false, tostring(result) end
+        local okJson, decoded = decodeJson(result)
+        if not okJson then return false, "Reponse JSON invalide : " .. truncate(result, 200) end
         return true, decoded
     end
 
-    if typeof(result) == "table" and result.Success then
-        local decoded = HttpService:JSONDecode(result.Body)
+    local ok, response = pcall(function()
+        local encoded = body and HttpService:JSONEncode(body) or "{}"
+        return HttpService:RequestAsync({
+            Url = url,
+            Method = method,
+            Headers = headers,
+            Body = encoded,
+        })
+    end)
+    if not ok then return false, tostring(response) end
+    if typeof(response) ~= "table" then return false, tostring(response) end
+
+    if response.Success then
+        local okJson, decoded = decodeJson(response.Body)
+        if not okJson then
+            return false, string.format("HTTP %d mais reponse JSON invalide : %s", response.StatusCode or 0, truncate(response.Body, 200))
+        end
         return true, decoded
     end
 
-    return false, result
+    return false, string.format(
+        "HTTP %d %s : %s",
+        tonumber(response.StatusCode) or 0,
+        tostring(response.StatusMessage or ""),
+        truncate(response.Body, 300)
+    )
+end
+
+-- Explique les echecs courants (mauvaise cle, URL de preversion, ancien deploiement).
+local function heartbeatErrorHint(err: string): string?
+    local text = tostring(err)
+    if string.find(text, "Protected deployment", 1, true)
+        or string.find(text, "vercel_auth_enabled", 1, true)
+        or string.find(text, "Vercel Authentication", 1, true) then
+        return "Cette URL est une preversion protegee par Vercel : les serveurs Roblox ne peuvent pas l'atteindre. "
+            .. "Utilise l'URL publique de production (onglet Integration Roblox > URL du panel) puis recopie le script."
+    end
+    if string.find(text, "HTTP 401", 1, true) then
+        return "Acces refuse (401) : la cle du script ne correspond pas a celle du panel. "
+            .. "Recopie le script depuis l'onglet Integration Roblox."
+    end
+    if string.find(text, "HTTP 404", 1, true) then
+        return "Route /api/heartbeat introuvable (404) : l'URL pointe vers un ancien deploiement ou une mauvaise adresse."
+    end
+    if string.find(text, "HTTP 503", 1, true) then
+        return "Le panel repond 503 : sa base de donnees ou sa cle serveur est indisponible."
+    end
+    return nil
 end
 
 local function getPlayerSnapshot(player: Player): any?
@@ -647,14 +692,15 @@ local function doHeartbeat()
         if snap then table.insert(players, snap) end
     end
 
+    -- Les logs restent dans le buffer tant que l'envoi n'a pas reussi.
+    local sentCount = #logBuffer
     local logsToSend = {}
-    for _, entry in ipairs(logBuffer) do
-        table.insert(logsToSend, entry)
+    for i = 1, sentCount do
+        table.insert(logsToSend, logBuffer[i])
     end
-    logBuffer = {}
 
     local body = {
-        serverId = game.GameId and tostring(game.GameId) or "0",
+        serverId = game.JobId,
         jobId = game.JobId,
         placeId = tostring(game.PlaceId),
         uptime = math.floor(tick() - serverStartedAt),
@@ -667,13 +713,33 @@ local function doHeartbeat()
 
     local ok, response = httpRequest("/api/heartbeat", "POST", body)
     if not ok then
-        if lastHeartbeatOk then
-            warn("[Skydrive] Heartbeat echec : " .. tostring(response))
+        local message = tostring(response)
+        local now = tick()
+        if lastHeartbeatOk or (now - lastHeartbeatWarnAt) >= HEARTBEAT_WARN_INTERVAL then
+            lastHeartbeatWarnAt = now
+            warn("[Skydrive] Heartbeat echec : " .. message)
+            local hint = heartbeatErrorHint(message)
+            if hint then warn("[Skydrive] " .. hint) end
         end
         lastHeartbeatOk = false
         return
     end
+
+    if not lastHeartbeatOk then
+        log("success", "Heartbeat retabli")
+    end
     lastHeartbeatOk = true
+
+    for _ = 1, sentCount do
+        table.remove(logBuffer, 1)
+    end
+
+    -- Etat du monde sauvegarde pour CE serveur : applique une fois au demarrage
+    if not worldSynced and response and response.world then
+        worldSynced = true
+        local okWorld, errWorld = pcall(commandHandlers.set_world, { payload = response.world })
+        if not okWorld then warn("[Skydrive] World restore echec : " .. tostring(errWorld)) end
+    end
 
     -- Traiter les commandes recues
     local commands = response and response.commands or {}
@@ -737,7 +803,8 @@ local function syncEconomyToPanel()
         end
     end
     if #entries > 0 then
-        httpRequest("/api/economy", "POST", { bulk = entries })
+        -- serverId = JobId : l'economie est stockee par serveur
+        httpRequest("/api/economy", "POST", { serverId = game.JobId, bulk = entries })
     end
 end
 

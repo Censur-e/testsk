@@ -15,14 +15,15 @@ export async function GET(req: Request) {
   const pendingOnly = url.searchParams.get("pending") === "1"
 
   if (pendingOnly) {
-    const auth = verifyRobloxRequest(req)
+    const auth = await verifyRobloxRequest(req)
     if (auth) return auth
     return NextResponse.json({ commands: await getPendingCommands() })
   }
 
   const auth = verifyPanelRequest(req)
   if (auth) return auth
-  return NextResponse.json({ commands: await listCommands(50) })
+  const serverId = url.searchParams.get("serverId") || undefined
+  return NextResponse.json({ commands: await listCommands(50, serverId) })
 }
 
 export async function POST(req: Request) {

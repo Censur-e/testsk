@@ -18,12 +18,23 @@ import {
   RefreshCw,
   Info,
   FileCode,
+  TriangleAlert,
 } from "lucide-react"
+
+type ScriptPayload = {
+  ok: boolean
+  script: string
+  apiBase: string
+  key: string
+  keySource: "env" | "database"
+  deploymentEnv: string
+  productionUrl: string | null
+}
 
 const fetcher = (u: string) =>
   fetch(u).then((r) => {
     if (!r.ok) throw new Error("Erreur réseau")
-    return r.json() as Promise<{ ok: boolean; script: string; apiBase: string }>
+    return r.json() as Promise<ScriptPayload>
   })
 
 // Coloration syntaxique minimaliste pour Luau (bleu/cyan/violet)
@@ -164,7 +175,7 @@ const tokenClass: Record<string, string> = {
 
 export function IntegrationView() {
   const [apiBase, setApiBase] = useState("")
-  const [serverKey, setServerKey] = useState("")
+  const [rotating, setRotating] = useState(false)
 
   // Détecte l'URL publique au chargement
   useEffect(() => {
@@ -173,31 +184,21 @@ export function IntegrationView() {
     }
   }, [])
 
-  // Génère une clé forte si vide
-  useEffect(() => {
-    if (!serverKey && typeof window !== "undefined") {
-      const bytes = new Uint8Array(24)
-      window.crypto.getRandomValues(bytes)
-      const hex = Array.from(bytes)
-        .map((b) => b.toString(16).padStart(2, "0"))
-        .join("")
-      setServerKey(`sk_live_${hex}`)
-    }
-  }, [serverKey])
-
   const scriptUrl = useMemo(() => {
     if (!apiBase) return null
     const p = new URLSearchParams()
     p.set("apiBase", apiBase)
-    if (serverKey) p.set("key", serverKey)
     return `/api/roblox-script?${p.toString()}`
-  }, [apiBase, serverKey])
+  }, [apiBase])
 
   const { data, isLoading, mutate } = useSWR(scriptUrl, fetcher, {
     revalidateOnFocus: false,
   })
 
   const script = data?.script ?? ""
+  const serverKey = data?.key ?? ""
+  const isProduction = data?.deploymentEnv === "production"
+  const productionBase = data?.productionUrl ? `https://${data.productionUrl}` : null
   const lineCount = script ? script.split("\n").length : 0
   const sizeKb = script ? (new Blob([script]).size / 1024).toFixed(1) : "0"
 
@@ -231,16 +232,30 @@ export function IntegrationView() {
     })
   }
 
-  function regenerateKey() {
-    const bytes = new Uint8Array(24)
-    window.crypto.getRandomValues(bytes)
-    const hex = Array.from(bytes)
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("")
-    setServerKey(`sk_live_${hex}`)
-    toast.info("Nouvelle clé générée", {
-      description: "Pense à re-copier le script pour l'utiliser.",
-    })
+  async function regenerateKey() {
+    if (rotating) return
+    setRotating(true)
+    try {
+      const res = await fetch("/api/roblox-script", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apiBase }),
+      })
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { hint?: string } | null
+        throw new Error(body?.hint ?? "Erreur")
+      }
+      await mutate()
+      toast.info("Nouvelle clé générée", {
+        description: "Pense à re-copier le script pour l'utiliser.",
+      })
+    } catch (err) {
+      toast.error("Impossible de régénérer la clé", {
+        description: err instanceof Error ? err.message : undefined,
+      })
+    } finally {
+      setRotating(false)
+    }
   }
 
   const highlighted = useMemo(() => highlightLua(script), [script])
@@ -273,6 +288,36 @@ export function IntegrationView() {
             Configuration
           </h2>
         </div>
+
+        {data && !isProduction && (
+          <div className="mb-4 rounded-xl border border-amber-400/30 bg-amber-400/10 p-4">
+            <div className="flex items-start gap-3">
+              <TriangleAlert className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
+              <div className="space-y-1.5 text-[13px] leading-relaxed">
+                <p className="text-foreground/90 font-medium">
+                  Cette adresse est une préversion : Roblox ne peut pas la joindre
+                </p>
+                <p className="text-muted-foreground">
+                  Les déploiements de préversion sont protégés par Vercel Authentication : les
+                  requêtes HttpService du serveur Roblox reçoivent une erreur{" "}
+                  <code className="text-foreground/80">401 Protected deployment</code>. Passe sur
+                  l&apos;URL publique de production puis recopie le script.
+                </p>
+                {productionBase && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setApiBase(productionBase)}
+                    className="mt-1 border-amber-400/30 bg-amber-400/10 hover:bg-amber-400/20 text-foreground text-xs"
+                  >
+                    Utiliser l&apos;URL de production ({data?.productionUrl})
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="grid md:grid-cols-2 gap-4">
           <div className="space-y-2">
@@ -307,8 +352,8 @@ export function IntegrationView() {
               <Input
                 id="serverKey"
                 value={serverKey}
-                onChange={(e) => setServerKey(e.target.value)}
-                placeholder="sk_live_..."
+                readOnly
+                placeholder="Génération de la clé…"
                 className="font-mono text-xs bg-white/5 border-white/10 focus-visible:border-primary/50"
               />
               <Button
@@ -316,15 +361,21 @@ export function IntegrationView() {
                 variant="outline"
                 size="icon"
                 onClick={regenerateKey}
-                title="Régénérer"
+                disabled={rotating || !data || data.keySource === "env"}
+                title={
+                  data?.keySource === "env"
+                    ? "Définie par la variable SKYDRIVE_SERVER_KEY"
+                    : "Régénérer"
+                }
                 className="shrink-0 border-white/10 bg-white/5 hover:bg-white/10"
               >
-                <RefreshCw className="h-3.5 w-3.5" />
+                <RefreshCw className={cn("h-3.5 w-3.5", rotating && "animate-spin")} />
               </Button>
             </div>
             <p className="text-[11px] text-muted-foreground/80">
-              À configurer aussi côté serveur (variable{" "}
-              <code className="text-foreground/80">SKYDRIVE_SERVER_KEY</code>).
+              {data?.keySource === "env"
+                ? "Définie par la variable d'environnement SKYDRIVE_SERVER_KEY du projet Vercel."
+                : "Générée et vérifiée par le panel. La régénérer invalide les scripts déjà copiés."}
             </p>
           </div>
         </div>

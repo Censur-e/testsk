@@ -166,6 +166,7 @@ export type BanRecord = {
 export type EconomyEntry = {
   userId: string
   username: string
+  serverId?: string // JobId du serveur auquel appartient le compte
   balance: number
   totalEarned: number
   totalSpent: number

@@ -1,18 +1,112 @@
+import { timingSafeEqual } from "node:crypto"
 import { NextResponse } from "next/server"
+import { supabaseAdmin } from "@/lib/supabase/admin"
 
 // Cle partagee entre le script Roblox et le panel.
-// A definir dans les variables d'environnement du projet Vercel.
-const SERVER_KEY = process.env.SKYDRIVE_SERVER_KEY
+// Priorite a la variable d'environnement SKYDRIVE_SERVER_KEY ; sinon la cle
+// est generee par le panel et persistee dans app_settings (ligne
+// "roblox_server_key"), ce qui evite qu'une cle differente soit injectee a
+// chaque visite de l'onglet Integration Roblox.
+const SETTING_KEY = "roblox_server_key"
 
-export function verifyRobloxRequest(req: Request): NextResponse | null {
-  const key = req.headers.get("x-skydrive-key")
-  if (!SERVER_KEY) {
-    // En dev, on laisse passer mais on log
-    console.warn("[skydrive] SKYDRIVE_SERVER_KEY non definie - auth desactivee")
-    return null
+export type ServerKeySource = "env" | "database"
+
+function generateServerKey(): string {
+  const bytes = new Uint8Array(24)
+  crypto.getRandomValues(bytes)
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
+  return `sk_live_${hex}`
+}
+
+async function readStoredKey(): Promise<string | null> {
+  const sb = supabaseAdmin()
+  const { data, error } = await sb
+    .from("app_settings")
+    .select("value")
+    .eq("key", SETTING_KEY)
+    .maybeSingle()
+  if (error) throw new Error(`app_settings: ${error.message}`)
+  const value = data?.value as { key?: unknown } | null
+  return typeof value?.key === "string" && value.key.length > 0 ? value.key : null
+}
+
+async function writeStoredKey(key: string): Promise<void> {
+  const sb = supabaseAdmin()
+  const { error } = await sb
+    .from("app_settings")
+    .upsert(
+      { key: SETTING_KEY, value: { key }, updated_at: new Date().toISOString() },
+      { onConflict: "key" },
+    )
+  if (error) throw new Error(`app_settings: ${error.message}`)
+}
+
+/** Cle active : variable d'environnement si definie, sinon cle persistee. */
+export async function getServerKey(): Promise<{ key: string; source: ServerKeySource } | null> {
+  const envKey = process.env.SKYDRIVE_SERVER_KEY
+  if (envKey) return { key: envKey, source: "env" }
+  const stored = await readStoredKey()
+  return stored ? { key: stored, source: "database" } : null
+}
+
+/** Cle active, creee et persistee si aucune n'existe encore. */
+export async function ensureServerKey(): Promise<{ key: string; source: ServerKeySource }> {
+  const existing = await getServerKey()
+  if (existing) return existing
+
+  // ignoreDuplicates : si deux requetes arrivent en meme temps, la premiere
+  // cle enregistree gagne et les deux reponses renvoient cette meme cle.
+  const candidate = generateServerKey()
+  const sb = supabaseAdmin()
+  const { error } = await sb.from("app_settings").upsert(
+    { key: SETTING_KEY, value: { key: candidate }, updated_at: new Date().toISOString() },
+    { onConflict: "key", ignoreDuplicates: true },
+  )
+  if (error) throw new Error(`app_settings: ${error.message}`)
+
+  const stored = await readStoredKey()
+  return { key: stored ?? candidate, source: "database" }
+}
+
+/** Remplace la cle persistee. Sans effet si SKYDRIVE_SERVER_KEY est definie. */
+export async function rotateServerKey(): Promise<string> {
+  const key = generateServerKey()
+  await writeStoredKey(key)
+  return key
+}
+
+function keysMatch(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided)
+  const b = Buffer.from(expected)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+export async function verifyRobloxRequest(req: Request): Promise<NextResponse | null> {
+  let current: { key: string } | null
+  try {
+    current = await getServerKey()
+  } catch {
+    return NextResponse.json({ error: "Server key unavailable" }, { status: 503 })
   }
-  if (key !== SERVER_KEY) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  if (!current) {
+    return NextResponse.json(
+      {
+        error: "Server key not configured",
+        hint: "Open the panel's Roblox integration tab once to generate the server key, then copy the script.",
+      },
+      { status: 503 },
+    )
+  }
+
+  const provided = req.headers.get("x-skydrive-key")
+  if (!provided || !keysMatch(provided, current.key)) {
+    return NextResponse.json(
+      {
+        error: "Unauthorized",
+        hint: "x-skydrive-key does not match the panel's server key. Copy the script again from the Roblox integration tab.",
+      },
+      { status: 401 },
+    )
   }
   return null
 }

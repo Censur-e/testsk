@@ -12,6 +12,8 @@ import {
 } from "lucide-react"
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { useCommands, useLogs, usePlayers, useStats } from "@/lib/api"
+import { useActiveServer } from "@/lib/active-server"
+import { shortJobId } from "@/lib/utils"
 
 function fmtUptime(sec: number) {
   if (!sec || sec < 0) return "-"
@@ -21,10 +23,11 @@ function fmtUptime(sec: number) {
 }
 
 export function DashboardView() {
-  const { stats } = useStats()
-  const { players } = usePlayers()
-  const { commands } = useCommands()
-  const { logs } = useLogs(20)
+  const { activeServerId } = useActiveServer()
+  const { stats } = useStats(activeServerId)
+  const { players } = usePlayers(activeServerId)
+  const { commands } = useCommands(activeServerId)
+  const { logs } = useLogs(20, activeServerId)
 
   const chartData = useMemo(() => {
     // Regroupe les commandes par heure
@@ -102,7 +105,10 @@ export function DashboardView() {
       <div className="flex items-end justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
-          <p className="text-sm text-muted-foreground mt-1">Vue d&apos;ensemble en temps reel de votre serveur.</p>
+          <p className="text-sm text-muted-foreground mt-1">
+            Vue d&apos;ensemble du serveur{" "}
+            <span className="font-mono text-foreground/70">JobId-{shortJobId(activeServerId)}</span>.
+          </p>
         </div>
         <div className="hidden sm:flex items-center gap-2 text-xs text-muted-foreground">
           <span

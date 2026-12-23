@@ -3,7 +3,7 @@ import { verifyRobloxRequest } from "@/lib/auth"
 import { ackCommand, appendLog } from "@/lib/store"
 
 export async function POST(req: Request) {
-  const auth = verifyRobloxRequest(req)
+  const auth = await verifyRobloxRequest(req)
   if (auth) return auth
 
   let body: { acks?: { id: string; success: boolean; error?: string }[] }
