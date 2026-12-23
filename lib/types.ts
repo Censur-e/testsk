@@ -19,6 +19,22 @@ export type Player = {
   team: string
   items: string[]
   lastSeen: number // timestamp ms - pour detecter les joueurs offline
+  serverId?: string // JobId du serveur Roblox sur lequel le joueur est connecte
+}
+
+// Un serveur Roblox = un JobId. Plusieurs serveurs tournent en parallele.
+export type ServerInfo = {
+  serverId: string // JobId
+  placeId: string
+  uptime: number // secondes
+  playerCount: number
+  maxPlayers: number
+  avgPing: number
+  cpuUsage: number
+  memoryMB: number
+  firstSeen: number // timestamp ms
+  lastHeartbeat: number // timestamp ms
+  online: boolean // calcule : dernier heartbeat < 15s
 }
 
 export type TriggerIcon =
@@ -110,6 +126,7 @@ export type Command = {
   id: string
   kind: CommandKind
   targetId?: string // userId Roblox de la cible, ou "*" pour tous
+  serverId?: string // JobId cible ; absent = diffuse a tous les serveurs
   payload?: Record<string, unknown> // parametres specifiques (raison, duree, code lua, etc.)
   createdAt: number
   status: "pending" | "acked" | "failed"

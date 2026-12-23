@@ -10,11 +10,13 @@ import {
   Zap,
   FileCode,
   Settings,
+  Server,
 } from "lucide-react"
 import type { ViewKey } from "./skydrive-sidebar"
 
 const items: { key: ViewKey; label: string; icon: React.ElementType }[] = [
   { key: "dashboard", label: "Dash", icon: LayoutDashboard },
+  { key: "servers", label: "Serveurs", icon: Server },
   { key: "players", label: "Joueurs", icon: Users },
   { key: "world", label: "Monde", icon: Globe2 },
   { key: "economy", label: "Eco", icon: Coins },

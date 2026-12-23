@@ -13,6 +13,7 @@ import type {
   Command,
   CustomCommand,
   CustomCommandCategory,
+  ServerInfo,
 } from "./types"
 
 const fetcher = async (url: string) => {
@@ -69,11 +70,21 @@ export function useEconomy() {
 export function useStats() {
   const { data, error, isLoading } = useSWR<{
     server: ServerStats | null
+    servers: { online: number; total: number; players: number; capacity: number }
     counts: { players: number; activeTriggers: number; bans: number; commandsLastHour: number }
     avgPing: number
     online: boolean
   }>("/api/stats", fetcher, { refreshInterval: 3000 })
   return { stats: data, isLoading, error }
+}
+
+export function useServers() {
+  const { data, error, isLoading, mutate } = useSWR<{ servers: ServerInfo[]; online: number }>(
+    "/api/servers",
+    fetcher,
+    { refreshInterval: 3000 },
+  )
+  return { servers: data?.servers ?? [], online: data?.online ?? 0, isLoading, error, mutate }
 }
 
 export function useCommands() {
@@ -86,16 +97,34 @@ export function useCommands() {
 // ============ MUTATIONS ============
 export async function sendCommand(
   kind: CommandKind,
-  opts: { targetId?: string; payload?: Record<string, unknown>; issuedBy?: string } = {},
+  opts: {
+    targetId?: string
+    serverId?: string
+    payload?: Record<string, unknown>
+    issuedBy?: string
+  } = {},
 ) {
   const res = await fetch("/api/commands", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ kind, ...opts }),
   })
-  if (!res.ok) throw new Error("Echec de l'envoi de la commande")
+  if (!res.ok) {
+    const detail = await res.json().catch(() => null)
+    throw new Error(detail?.error ?? "Echec de l'envoi de la commande")
+  }
   globalMutate("/api/commands")
   return res.json() as Promise<{ ok: boolean; command: Command }>
+}
+
+export async function removeServer(serverId: string) {
+  const res = await fetch(`/api/servers?id=${encodeURIComponent(serverId)}`, {
+    method: "DELETE",
+  })
+  if (!res.ok) throw new Error("Echec de suppression du serveur")
+  globalMutate("/api/servers")
+  globalMutate("/api/stats")
+  return res.json()
 }
 
 export async function executeLua(code: string, issuedBy?: string) {

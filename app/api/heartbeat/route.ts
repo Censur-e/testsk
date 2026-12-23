@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server"
 import { verifyRobloxRequest } from "@/lib/auth"
-import { upsertPlayers, setStats, getPendingCommands, appendLog } from "@/lib/store"
+import { upsertPlayers, upsertServer, getPendingCommands, appendLog } from "@/lib/store"
 import type { Player, ServerStats } from "@/lib/types"
 
 // POST /api/heartbeat
-// Appele par le script Roblox toutes les ~2-5 secondes.
-// Reponse : liste des commandes en attente pour ce serveur.
+// Appele par chaque serveur Roblox toutes les ~3 secondes.
+// Chaque serveur est identifie par son JobId et ne voit que ses commandes.
 export async function POST(req: Request) {
   const auth = verifyRobloxRequest(req)
   if (auth) return auth
@@ -28,8 +28,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 })
   }
 
+  const jobId = body.jobId || body.serverId || "unknown"
   const players = Array.isArray(body.players) ? body.players : []
-  await upsertPlayers(players)
+
+  // Les joueurs sont rattaches a CE serveur uniquement
+  await upsertPlayers(players, jobId)
 
   if (Array.isArray(body.logs)) {
     for (const l of body.logs.slice(-50)) {
@@ -37,14 +40,15 @@ export async function POST(req: Request) {
     }
   }
 
+  const pingValues = players.map((p) => Math.max(0, p.ping || 0))
   const avgPing =
-    players.length > 0
-      ? Math.round(players.reduce((acc, p) => acc + (p.ping || 0), 0) / players.length)
+    pingValues.length > 0
+      ? Math.round(pingValues.reduce((acc, ping) => acc + ping, 0) / pingValues.length)
       : 0
 
   const stats: ServerStats = {
-    serverId: body.serverId ?? "unknown",
-    jobId: body.jobId ?? "unknown",
+    serverId: body.serverId ?? jobId,
+    jobId,
     placeId: body.placeId ?? "unknown",
     uptime: body.uptime ?? 0,
     playerCount: players.length,
@@ -54,13 +58,15 @@ export async function POST(req: Request) {
     memoryMB: body.memoryMB ?? 0,
     lastHeartbeat: Date.now(),
   }
-  await setStats(stats)
+  await upsertServer(stats)
 
-  const pending = await getPendingCommands()
+  // Ce serveur ne recoit que ses commandes + les diffusions
+  const pending = await getPendingCommands(jobId)
 
   return NextResponse.json({
     ok: true,
     receivedAt: Date.now(),
+    serverId: jobId,
     commands: pending,
   })
 }

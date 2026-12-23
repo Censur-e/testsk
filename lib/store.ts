@@ -26,6 +26,7 @@ import type {
   CustomCommand,
   CustomCommandInput,
   CustomCommandCategory,
+  ServerInfo,
 } from "./types"
 
 const LOG_MAX = 500
@@ -44,7 +45,7 @@ function rowToPlayer(r: Record<string, unknown>): Player {
     avatar: String(r.avatar ?? ""),
     health: Number(r.health ?? 100),
     armor: Number(r.armor ?? 0),
-    ping: Number(r.ping ?? 0),
+    ping: Math.max(0, Number(r.ping ?? 0)),
     role: (r.role as Player["role"]) ?? "Joueur",
     position: {
       x: Number(r.position_x ?? 0),
@@ -58,6 +59,7 @@ function rowToPlayer(r: Record<string, unknown>): Player {
     team: String(r.team ?? ""),
     items: Array.isArray(r.items) ? (r.items as string[]) : [],
     lastSeen: r.last_seen ? new Date(r.last_seen as string).getTime() : Date.now(),
+    serverId: r.server_id ? String(r.server_id) : undefined,
   }
 }
 
@@ -80,6 +82,7 @@ function playerToRow(p: Player) {
     team: p.team ?? "",
     items: p.items ?? [],
     last_seen: new Date().toISOString(),
+    server_id: p.serverId ?? null,
   }
 }
 
@@ -112,6 +115,7 @@ function rowToCommand(r: Record<string, unknown>): Command {
     id: String(r.id),
     kind: r.kind as CommandKind,
     targetId: (r.target_id as string) ?? undefined,
+    serverId: (r.server_id as string) ?? undefined,
     payload: (r.payload as Record<string, unknown>) ?? undefined,
     createdAt: r.created_at ? new Date(r.created_at as string).getTime() : Date.now(),
     status: (r.status as Command["status"]) ?? "pending",
@@ -179,17 +183,34 @@ function rowToStats(r: Record<string, unknown>): ServerStats {
 
 // ============ PLAYERS ============
 
-export async function upsertPlayers(players: Player[]) {
+export async function upsertPlayers(players: Player[], serverId?: string) {
   const sb = supabaseAdmin()
+
+  // Les lignes sans serveur viennent de l'ancienne version mono-serveur : on les purge
+  const purgeOrphans = () => sb.from("live_players").delete().is("server_id", null)
+
   if (players.length === 0) {
-    await sb.from("live_players").delete().neq("id", "__none__")
+    // Le serveur n'a plus personne : on ne vide que SES joueurs
+    if (serverId) {
+      await sb.from("live_players").delete().eq("server_id", serverId)
+      await purgeOrphans()
+    } else {
+      await sb.from("live_players").delete().neq("id", "__none__")
+    }
     return
   }
-  const rows = players.map(playerToRow)
+
+  const rows = players.map((p) => playerToRow({ ...p, serverId: serverId ?? p.serverId }))
   const ids = players.map((p) => p.id)
   await sb.from("live_players").upsert(rows, { onConflict: "id" })
-  // Retire les joueurs absents du dernier heartbeat
-  await sb.from("live_players").delete().not("id", "in", `(${ids.map((i) => `"${i}"`).join(",")})`)
+
+  // Retire les joueurs absents du dernier heartbeat, uniquement pour ce serveur
+  const del = sb
+    .from("live_players")
+    .delete()
+    .not("id", "in", `(${ids.map((i) => `"${i}"`).join(",")})`)
+  await (serverId ? del.eq("server_id", serverId) : del)
+  await purgeOrphans()
 }
 
 export async function getPlayers(): Promise<Player[]> {
@@ -319,7 +340,13 @@ export async function listLogs(limit = 100): Promise<ConsoleMessage[]> {
 
 export async function enqueueCommand(
   kind: CommandKind,
-  opts: { targetId?: string; payload?: Record<string, unknown>; issuedBy?: string } = {},
+  opts: {
+    targetId?: string
+    serverId?: string
+    payload?: Record<string, unknown>
+    issuedBy?: string
+    quiet?: boolean
+  } = {},
 ): Promise<Command> {
   const sb = supabaseAdmin()
   const { data, error } = await sb
@@ -327,6 +354,7 @@ export async function enqueueCommand(
     .insert({
       kind,
       target_id: opts.targetId ?? null,
+      server_id: opts.serverId ?? null,
       payload: opts.payload ?? {},
       issued_by: opts.issuedBy ?? null,
       status: "pending",
@@ -334,21 +362,95 @@ export async function enqueueCommand(
     .select()
     .single()
   if (error || !data) throw new Error(error?.message ?? "enqueue failed")
-  await appendLog({
-    type: "info",
-    text: `[CMD] ${kind}${opts.targetId ? ` -> ${opts.targetId}` : ""} en file`,
-  })
+  if (!opts.quiet) {
+    await appendLog({
+      type: "info",
+      text: `[CMD] ${kind}${opts.targetId ? ` -> ${opts.targetId}` : ""}${opts.serverId ? ` @ ${opts.serverId.slice(0, 8)}` : ""} en file`,
+    })
+  }
   return rowToCommand(data)
 }
 
-export async function getPendingCommands(): Promise<Command[]> {
+/**
+ * Commandes en attente pour un serveur donne.
+ * Inclut les commandes ciblees sur CE serveur + les diffusions (server_id null).
+ */
+export async function getPendingCommands(serverId?: string): Promise<Command[]> {
   const sb = supabaseAdmin()
-  const { data } = await sb
+  let q = sb
     .from("command_queue")
     .select("*")
     .eq("status", "pending")
     .order("created_at", { ascending: true })
+  if (serverId) q = q.or(`server_id.is.null,server_id.eq.${serverId}`)
+  const { data } = await q.limit(100)
   return (data ?? []).map(rowToCommand)
+}
+
+// ============ SERVERS (multi-serveurs) ============
+
+const SERVER_ONLINE_MS = 15_000
+
+function rowToServer(r: Record<string, unknown>): ServerInfo {
+  const last = r.last_heartbeat ? new Date(r.last_heartbeat as string).getTime() : 0
+  return {
+    serverId: String(r.server_id),
+    placeId: String(r.place_id ?? ""),
+    uptime: Number(r.uptime ?? 0),
+    playerCount: Number(r.player_count ?? 0),
+    maxPlayers: Number(r.max_players ?? 30),
+    avgPing: Number(r.avg_ping ?? 0),
+    cpuUsage: Number(r.cpu_usage ?? 0),
+    memoryMB: Number(r.memory_mb ?? 0),
+    firstSeen: r.first_seen ? new Date(r.first_seen as string).getTime() : 0,
+    lastHeartbeat: last,
+    online: Date.now() - last < SERVER_ONLINE_MS,
+  }
+}
+
+/** Enregistre / rafraichit un serveur (appele a chaque heartbeat). */
+export async function upsertServer(s: ServerStats) {
+  const sb = supabaseAdmin()
+  const now = new Date().toISOString()
+  const row = {
+    server_id: s.jobId,
+    place_id: s.placeId,
+    uptime: s.uptime,
+    player_count: s.playerCount,
+    max_players: s.maxPlayers,
+    avg_ping: s.avgPing,
+    cpu_usage: s.cpuUsage,
+    memory_mb: s.memoryMB,
+    last_heartbeat: now,
+  }
+  const { data: existing } = await sb
+    .from("servers")
+    .select("server_id")
+    .eq("server_id", s.jobId)
+    .maybeSingle()
+  if (existing) {
+    await sb.from("servers").update(row).eq("server_id", s.jobId)
+  } else {
+    await sb.from("servers").insert({ ...row, first_seen: now })
+  }
+}
+
+export async function listServers(): Promise<ServerInfo[]> {
+  const sb = supabaseAdmin()
+  const { data } = await sb
+    .from("servers")
+    .select("*")
+    .order("last_heartbeat", { ascending: false })
+    .limit(200)
+  return (data ?? []).map(rowToServer)
+}
+
+export async function deleteServer(serverId: string): Promise<boolean> {
+  const sb = supabaseAdmin()
+  const { error } = await sb.from("servers").delete().eq("server_id", serverId)
+  if (error) return false
+  await sb.from("live_players").delete().eq("server_id", serverId)
+  return true
 }
 
 export async function ackCommand(id: string, success: boolean, error?: string) {

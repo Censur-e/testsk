@@ -12,10 +12,12 @@ import {
   Settings,
   LifeBuoy,
   FileCode,
+  Server,
 } from "lucide-react"
 
 export type ViewKey =
   | "dashboard"
+  | "servers"
   | "players"
   | "world"
   | "economy"
@@ -31,6 +33,7 @@ type Props = {
 
 const navItems: { key: ViewKey; label: string; icon: React.ElementType; badge?: string }[] = [
   { key: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { key: "servers", label: "Serveurs", icon: Server, badge: "Multi" },
   { key: "players", label: "Joueurs", icon: Users },
   { key: "world", label: "Contrôle du Monde", icon: Globe2, badge: "Nouveau" },
   { key: "economy", label: "Économie", icon: Coins, badge: "Nouveau" },
@@ -43,9 +46,10 @@ const navItems: { key: ViewKey; label: string; icon: React.ElementType; badge?: 
 export function SkydriveSidebar({ active, onChange }: Props) {
   const { stats } = useStats()
   const online = stats?.online ?? false
-  const jobId = stats?.server?.jobId ? stats.server.jobId.slice(0, 6) : "------"
+  const onlineServers = stats?.servers?.online ?? 0
+  const totalServers = stats?.servers?.total ?? 0
   const count = stats?.counts.players ?? 0
-  const max = stats?.server?.maxPlayers ?? 30
+  const capacity = stats?.servers?.capacity ?? 0
   const ping = stats?.avgPing ?? 0
 
   return (
@@ -114,7 +118,7 @@ export function SkydriveSidebar({ active, onChange }: Props) {
         <div className="mt-3 glass-subtle rounded-xl p-3">
           <div className="flex items-center justify-between mb-2">
             <span className="text-[10px] uppercase tracking-wider text-muted-foreground font-medium">
-              Serveur
+              Serveurs
             </span>
             <span className="flex items-center gap-1.5">
               <span
@@ -133,9 +137,11 @@ export function SkydriveSidebar({ active, onChange }: Props) {
               </span>
             </span>
           </div>
-          <div className="text-xs font-mono text-foreground/80">JobId-{jobId}</div>
+          <div className="text-xs font-mono text-foreground/80">
+            {onlineServers} en ligne{totalServers > onlineServers ? ` / ${totalServers}` : ""}
+          </div>
           <div className="text-[10px] text-muted-foreground mt-1">
-            {count}/{max} joueurs · {ping}ms
+            {count}/{capacity || "?"} joueurs · {ping}ms
           </div>
         </div>
       </div>

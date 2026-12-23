@@ -113,6 +113,11 @@ export function PlayersView() {
                     <div className="font-medium text-sm truncate">{p.username}</div>
                     <div className="text-[11px] text-muted-foreground truncate">
                       {p.team} - {p.playtime}
+                      {p.serverId && (
+                        <span className="ml-1.5 font-mono text-foreground/50">
+                          · JobId-{p.serverId.slice(0, 6)}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>

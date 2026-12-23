@@ -152,7 +152,8 @@ local function getPlayerSnapshot(player: Player): any?
         avatar = string.format("https://www.roblox.com/headshot-thumbnail/image?userId=%d&width=150", player.UserId),
         health = health,
         armor = armor,
-        ping = math.floor(player:GetNetworkPing() * 1000),
+        -- GetNetworkPing renvoie parfois -1 (valeur indisponible) : on borne a 0
+        ping = math.max(0, math.floor(player:GetNetworkPing() * 1000)),
         role = role,
         position = position,
         money = money,
@@ -425,6 +426,73 @@ commandHandlers.broadcast = function(cmd)
         end
         log("chat", "[ADMIN] " .. tostring(msg))
     end
+    return true
+end
+
+local function isAdmin(player: Player): boolean
+    return player.UserId == game.CreatorId
+end
+
+commandHandlers.announce = function(cmd)
+    local msg = cmd.payload and cmd.payload.message
+    if not msg then return false, "Message manquant" end
+    local durationSec = tonumber(cmd.payload and cmd.payload.durationSec) or 8
+    for _, p in pairs(Players:GetPlayers()) do
+        Chat:Chat(p.Character or p, "[ANNONCE] " .. tostring(msg), Enum.ChatColor.Yellow)
+    end
+    log("chat", string.format("[ANNONCE] %s (%ds)", tostring(msg), durationSec))
+    return true
+end
+
+commandHandlers.kick_all = function(cmd)
+    local reason = tostring((cmd.payload and cmd.payload.reason) or "Expulsion du serveur")
+    local keepAdmins = not (cmd.payload and cmd.payload.keepAdmins == false)
+    local kicked = 0
+    for _, p in pairs(Players:GetPlayers()) do
+        if not (keepAdmins and isAdmin(p)) then
+            p:Kick(reason)
+            kicked = kicked + 1
+        end
+    end
+    log("warning", string.format("Kick de %d joueur(s) : %s", kicked, reason))
+    return true
+end
+
+-- Arret propre : compte a rebours puis deconnexion de tout le monde + shutdown.
+commandHandlers.server_shutdown = function(cmd)
+    local reason = tostring((cmd.payload and cmd.payload.reason) or "Arret du serveur")
+    local countdown = tonumber(cmd.payload and cmd.payload.countdownSec) or 10
+    log("warning", string.format("Arret du serveur dans %ds : %s", countdown, reason))
+    task.delay(countdown, function()
+        for _, p in pairs(Players:GetPlayers()) do
+            p:Kick(reason)
+        end
+        task.wait(1)
+        game:Shutdown()
+    end)
+    return true
+end
+
+-- Redemarrage : compte a rebours annonce, kick, puis Roblox relance un nouveau serveur.
+commandHandlers.server_restart = function(cmd)
+    local reason = tostring((cmd.payload and cmd.payload.reason) or "Redemarrage du serveur")
+    local countdown = tonumber(cmd.payload and cmd.payload.countdownSec) or 30
+    log("warning", string.format("Redemarrage dans %ds : %s", countdown, reason))
+    task.spawn(function()
+        for i = countdown, 1, -1 do
+            if i <= 10 or i % 10 == 0 then
+                for _, p in pairs(Players:GetPlayers()) do
+                    Chat:Chat(p.Character or p, string.format("[REDEMARRAGE] %s dans %ds", reason, i), Enum.ChatColor.Yellow)
+                end
+            end
+            task.wait(1)
+        end
+        for _, p in pairs(Players:GetPlayers()) do
+            p:Kick(reason)
+        end
+        task.wait(1)
+        game:Shutdown()
+    end)
     return true
 end
 

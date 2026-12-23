@@ -12,6 +12,7 @@ import { ExecutorView } from "@/components/views/executor-view"
 import { TriggersView } from "@/components/views/triggers-view"
 import { IntegrationView } from "@/components/views/integration-view"
 import { SettingsView } from "@/components/views/settings-view"
+import { ServersView } from "@/components/views/servers-view"
 import { MobileNav } from "@/components/mobile-nav"
 
 export default function Page() {
@@ -30,6 +31,7 @@ export default function Page() {
 
           <div className="flex-1 min-h-0 pb-4">
             {view === "dashboard" && <DashboardView />}
+            {view === "servers" && <ServersView />}
             {view === "players" && <PlayersView />}
             {view === "world" && <WorldControlView />}
             {view === "economy" && <EconomyView />}
