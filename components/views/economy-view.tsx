@@ -4,7 +4,7 @@ import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import { adjustMoney, sendCommand, useEconomy, usePlayers } from "@/lib/api"
 import { useActiveServer } from "@/lib/active-server"
-import { shortJobId } from "@/lib/utils"
+import { describeServer } from "@/lib/utils"
 import {
   Coins,
   TrendingUp,
@@ -20,7 +20,7 @@ import {
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 
 export function EconomyView() {
-  const { activeServerId } = useActiveServer()
+  const { activeServerId, activeServer } = useActiveServer()
   const { economy, isLoading } = useEconomy(activeServerId)
   const { players } = usePlayers(activeServerId)
   const [amount, setAmount] = useState("1000")
@@ -89,7 +89,10 @@ export function EconomyView() {
         <h1 className="text-2xl font-semibold tracking-tight">Economie</h1>
         <p className="text-sm text-muted-foreground mt-1">
           Monnaie virtuelle du serveur{" "}
-          <span className="font-mono text-foreground/70">JobId-{shortJobId(activeServerId)}</span> - persistee
+          <span className="font-mono text-foreground/70">
+            {describeServer(activeServerId, activeServer?.placeId).tag}
+          </span>{" "}
+          - persistee
           cote API (synchronisee avec le DataStore Roblox).
         </p>
       </div>

@@ -30,6 +30,18 @@ local HEARTBEAT_INTERVAL = 3                         -- secondes
 local LOG_FLUSH_INTERVAL = 5                         -- secondes
 local ECONOMY_SYNC_INTERVAL = 30                     -- secondes
 
+--===================== IDENTITE DU SERVEUR =====================
+-- game.JobId identifie un serveur Roblox en production, mais il reste vide en
+-- Studio : on retombe alors sur un identifiant stable "studio-<PlaceId>".
+local function resolveServerId(): string
+    if game.JobId ~= "" then
+        return game.JobId
+    end
+    return "studio-" .. tostring(game.PlaceId)
+end
+
+local SERVER_ID = resolveServerId()
+
 --===================== SERVICES =====================
 local HttpService      = game:GetService("HttpService")
 local Players          = game:GetService("Players")
@@ -71,8 +83,12 @@ local function truncate(text: any, maxLen: number): string
     return string.sub(out, 1, maxLen) .. "..."
 end
 
+-- pcall passe par une closure : appeler HttpService.JSONDecode sans ":" leve
+-- une erreur ("Expected ':' not '.'") et faisait echouer chaque reponse.
 local function decodeJson(raw: any): (boolean, any?)
-    local ok, decoded = pcall(HttpService.JSONDecode, raw or "")
+    local ok, decoded = pcall(function()
+        return HttpService:JSONDecode(raw or "")
+    end)
     if ok then return true, decoded end
     return false, nil
 end
@@ -700,8 +716,8 @@ local function doHeartbeat()
     end
 
     local body = {
-        serverId = game.JobId,
-        jobId = game.JobId,
+        serverId = SERVER_ID,
+        jobId = SERVER_ID,
         placeId = tostring(game.PlaceId),
         uptime = math.floor(tick() - serverStartedAt),
         maxPlayers = Players.MaxPlayers,
@@ -803,8 +819,8 @@ local function syncEconomyToPanel()
         end
     end
     if #entries > 0 then
-        -- serverId = JobId : l'economie est stockee par serveur
-        httpRequest("/api/economy", "POST", { serverId = game.JobId, bulk = entries })
+    -- serverId = identifiant du serveur : l'economie est stockee par serveur
+    httpRequest("/api/economy", "POST", { serverId = SERVER_ID, bulk = entries })
     end
 end
 

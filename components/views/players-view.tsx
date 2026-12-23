@@ -4,7 +4,7 @@ import { useState } from "react"
 import type { Player } from "@/lib/types"
 import { usePlayers } from "@/lib/api"
 import { useActiveServer } from "@/lib/active-server"
-import { cn, shortJobId } from "@/lib/utils"
+import { cn, describeServer } from "@/lib/utils"
 import { Search, Filter, Heart, Shield, Wifi, ChevronRight, Loader2, ServerOff } from "lucide-react"
 import { PlayerSlideOver } from "@/components/player-slide-over"
 
@@ -36,7 +36,7 @@ function healthColor(hp: number) {
 export function PlayersView() {
   const [selected, setSelected] = useState<Player | null>(null)
   const [query, setQuery] = useState("")
-  const { activeServerId } = useActiveServer()
+  const { activeServerId, activeServer } = useActiveServer()
   const { players, isLoading } = usePlayers(activeServerId)
 
   const filtered = players.filter((p) => p.username.toLowerCase().includes(query.toLowerCase()))
@@ -49,7 +49,7 @@ export function PlayersView() {
             <h1 className="text-2xl font-semibold tracking-tight">Player Hub</h1>
             <p className="text-sm text-muted-foreground mt-1">
               {players.length > 0
-                ? `${filtered.length} joueurs connectes sur JobId-${shortJobId(activeServerId)} - Cliquez pour gerer`
+                ? `${filtered.length} joueurs connectes sur le serveur ${describeServer(activeServerId, activeServer?.placeId).tag} - Cliquez pour gerer`
                 : "En attente du heartbeat du serveur Roblox..."}
             </p>
           </div>
@@ -117,7 +117,7 @@ export function PlayersView() {
                       {p.team} - {p.playtime}
                       {p.serverId && (
                         <span className="ml-1.5 font-mono text-foreground/50">
-                          · JobId-{p.serverId.slice(0, 6)}
+                          · {describeServer(p.serverId).tag}
                         </span>
                       )}
                     </div>

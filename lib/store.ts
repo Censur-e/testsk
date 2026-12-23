@@ -471,6 +471,9 @@ export async function upsertServer(s: ServerStats) {
     await sb.from("servers").update(row).eq("server_id", s.jobId)
   } else {
     await sb.from("servers").insert({ ...row, first_seen: now })
+    // Ancien script : en Studio, game.JobId vide etait enregistre sous
+    // "unknown". Ce serveur Studio le remplace, on retire la ligne fantome.
+    if (s.jobId.startsWith("studio-")) await deleteServer("unknown")
     // Premier serveur a se connecter : il reprend l'economie historique
     // saisie avant le passage en multi-serveurs (lignes server_id = '').
     await sb.from("economy").update({ server_id: s.jobId }).eq("server_id", "")

@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from "react"
 import { toast } from "sonner"
-import { cn } from "@/lib/utils"
+import { cn, describeServer } from "@/lib/utils"
 import {
   Play,
   FileCode2,
@@ -215,7 +215,7 @@ export function ExecutorView() {
                 )}
               />
               {stats?.server
-                ? `Cible : JobId-${stats.server.jobId.slice(0, 6)} - ${stats.counts.players} joueurs`
+                ? `Cible : ${describeServer(stats.server.jobId, stats.server.placeId).label} - ${stats.counts.players} joueurs`
                 : "En attente du serveur..."}
             </div>
             <button

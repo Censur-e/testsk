@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
-import { cn, shortJobId } from "@/lib/utils"
+import { cn, describeServer } from "@/lib/utils"
 import type { WorldState } from "@/lib/types"
 import { patchWorld, sendCommand, useWorld, useCustomCommands } from "@/lib/api"
 import { useActiveServer } from "@/lib/active-server"
@@ -57,7 +57,7 @@ type PromptConf = {
 }
 
 export function WorldControlView() {
-  const { activeServerId } = useActiveServer()
+  const { activeServerId, activeServer } = useActiveServer()
   const { world, isLoading } = useWorld(activeServerId)
   const { commands: customCmds } = useCustomCommands("world")
   const enabledCustom = customCmds.filter((c) => c.enabled)
@@ -240,7 +240,10 @@ export function WorldControlView() {
           <h1 className="text-2xl font-semibold tracking-tight">Controle du Monde</h1>
           <p className="text-sm text-muted-foreground mt-1">
             Physique, cycle jour/nuit et options du serveur{" "}
-            <span className="font-mono text-foreground/70">JobId-{shortJobId(activeServerId)}</span> en direct.
+            <span className="font-mono text-foreground/70">
+              {describeServer(activeServerId, activeServer?.placeId).tag}
+            </span>{" "}
+            en direct.
           </p>
         </div>
         <div className="flex items-center gap-2">

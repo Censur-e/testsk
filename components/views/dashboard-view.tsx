@@ -13,7 +13,7 @@ import {
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { useCommands, useLogs, usePlayers, useStats } from "@/lib/api"
 import { useActiveServer } from "@/lib/active-server"
-import { shortJobId } from "@/lib/utils"
+import { describeServer } from "@/lib/utils"
 
 function fmtUptime(sec: number) {
   if (!sec || sec < 0) return "-"
@@ -23,7 +23,7 @@ function fmtUptime(sec: number) {
 }
 
 export function DashboardView() {
-  const { activeServerId } = useActiveServer()
+  const { activeServerId, activeServer } = useActiveServer()
   const { stats } = useStats(activeServerId)
   const { players } = usePlayers(activeServerId)
   const { commands } = useCommands(activeServerId)
@@ -107,7 +107,10 @@ export function DashboardView() {
           <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
           <p className="text-sm text-muted-foreground mt-1">
             Vue d&apos;ensemble du serveur{" "}
-            <span className="font-mono text-foreground/70">JobId-{shortJobId(activeServerId)}</span>.
+            <span className="font-mono text-foreground/70">
+              {describeServer(activeServerId, activeServer?.placeId).tag}
+            </span>
+            .
           </p>
         </div>
         <div className="hidden sm:flex items-center gap-2 text-xs text-muted-foreground">

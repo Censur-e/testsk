@@ -3,7 +3,7 @@
 import { Search, Bell, ChevronDown, Activity, Radio, WifiOff, Check, ServerOff } from "lucide-react"
 import { useStats } from "@/lib/api"
 import { useActiveServer } from "@/lib/active-server"
-import { cn, shortJobId } from "@/lib/utils"
+import { cn, describeServer } from "@/lib/utils"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -73,10 +73,10 @@ export function SkydriveHeader() {
               <Radio className="h-3.5 w-3.5 text-primary" />
               <div className="flex flex-col items-start">
                 <span className="text-[9px] uppercase tracking-wider text-muted-foreground leading-none">
-                  Serveur
+                  Serveur actif
                 </span>
                 <span className="text-xs font-mono text-foreground/90 leading-tight mt-0.5">
-                  {activeServerId ? `#${shortJobId(activeServerId)}` : "Aucun"}
+                  {activeServer ? describeServer(activeServer.serverId, activeServer.placeId).tag : "Aucun"}
                 </span>
               </div>
               <ChevronDown className="h-3.5 w-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
@@ -101,6 +101,7 @@ export function SkydriveHeader() {
               <div className="max-h-80 overflow-y-auto custom-scrollbar">
                 {servers.map((s) => {
                   const isActive = s.serverId === activeServerId
+                  const identity = describeServer(s.serverId, s.placeId)
                   return (
                     <DropdownMenuItem
                       key={s.serverId}
@@ -114,7 +115,7 @@ export function SkydriveHeader() {
                         )}
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-mono truncate">JobId-{shortJobId(s.serverId)}</div>
+                        <div className="text-xs font-mono truncate">{identity.label}</div>
                         <div className="text-[10px] text-muted-foreground mt-0.5">
                           {s.playerCount}/{s.maxPlayers} joueurs
                           {s.online ? ` · ${s.avgPing}ms` : " · hors ligne"}

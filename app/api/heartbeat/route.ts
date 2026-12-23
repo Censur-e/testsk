@@ -28,7 +28,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 })
   }
 
-  const jobId = body.jobId || body.serverId || "unknown"
+  // En Studio, game.JobId est vide : on derive un identifiant stable depuis le
+  // PlaceId au lieu d'enregistrer tout le monde sous "unknown".
+  const placeId = body.placeId && body.placeId !== "unknown" ? body.placeId : ""
+  const jobId = (body.jobId || body.serverId || "").trim() || (placeId ? `studio-${placeId}` : "studio")
   const players = Array.isArray(body.players) ? body.players : []
 
   // Les joueurs sont rattaches a CE serveur uniquement
@@ -47,9 +50,9 @@ export async function POST(req: Request) {
       : 0
 
   const stats: ServerStats = {
-    serverId: body.serverId ?? jobId,
+    serverId: jobId,
     jobId,
-    placeId: body.placeId ?? "unknown",
+    placeId: placeId || "unknown",
     uptime: body.uptime ?? 0,
     playerCount: players.length,
     maxPlayers: body.maxPlayers ?? 30,

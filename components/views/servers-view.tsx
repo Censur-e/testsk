@@ -4,7 +4,7 @@ import { useMemo, useState } from "react"
 import type { Player, ServerInfo } from "@/lib/types"
 import { useServers, usePlayers, sendCommand, removeServer } from "@/lib/api"
 import { useActiveServer } from "@/lib/active-server"
-import { cn, shortJobId } from "@/lib/utils"
+import { cn, describeServer } from "@/lib/utils"
 import { PromptDialog, type PromptField } from "@/components/prompt-dialog"
 import { PlayerSlideOver } from "@/components/player-slide-over"
 import {
@@ -47,10 +47,6 @@ function fmtAgo(ts: number) {
   if (s < 3600) return `il y a ${Math.floor(s / 60)}m`
   if (s < 86400) return `il y a ${Math.floor(s / 3600)}h`
   return `il y a ${Math.floor(s / 86400)}j`
-}
-
-function shortId(id: string) {
-  return id ? shortJobId(id) : "--------"
 }
 
 function pingTone(ping: number) {
@@ -258,7 +254,7 @@ export function ServersView() {
                               <div className="text-[11px] text-muted-foreground flex items-center gap-1.5">
                                 <MapPin className="h-3 w-3" />
                                 {p.serverId ? (
-                                  <span className="font-mono">JobId-{shortId(p.serverId)}</span>
+                                  <span className="font-mono">{describeServer(p.serverId, srv?.placeId).label}</span>
                                 ) : (
                                   "Serveur inconnu"
                                 )}
@@ -311,7 +307,7 @@ export function ServersView() {
                 </div>
                 <div className="text-sm font-medium text-foreground/80 mt-3">Aucun serveur enregistre</div>
                 <div className="text-xs text-muted-foreground mt-1 leading-relaxed">
-                  Des qu&apos;un serveur Roblox lance le script, il apparait ici avec son JobId.
+                  Des qu&apos;un serveur Roblox lance le script, il apparait ici avec son identifiant.
                 </div>
               </div>
             ) : (
@@ -338,7 +334,7 @@ export function ServersView() {
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <span className="text-sm font-mono text-foreground/90 truncate">
-                              JobId-{shortId(s.serverId)}
+                              {describeServer(s.serverId, s.placeId).label}
                             </span>
                             {!s.online && (
                               <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded border border-white/10 text-muted-foreground">
@@ -391,12 +387,15 @@ export function ServersView() {
                       </span>
                     </div>
                     <div className="flex items-center gap-2 mt-2">
-                      <span className="text-lg font-mono font-medium truncate">
-                        JobId-{activeServer.serverId}
+                      <span
+                        className="text-lg font-mono font-medium truncate"
+                        title={activeServer.serverId}
+                      >
+                        {describeServer(activeServer.serverId, activeServer.placeId).label}
                       </span>
                       <button
                         onClick={copyJobId}
-                        aria-label="Copier le JobId"
+                        aria-label="Copier l'identifiant du serveur"
                         className="h-7 w-7 rounded-lg glass-subtle flex items-center justify-center hover:bg-white/[0.08] transition-colors shrink-0"
                       >
                         {copied ? (
@@ -557,7 +556,7 @@ export function ServersView() {
         <PromptDialog
           open
           title={actionConfig[pending.type].title}
-          description={`${actionConfig[pending.type].description} (JobId-${shortId(pending.serverId)})`}
+          description={`${actionConfig[pending.type].description} (${describeServer(pending.serverId).label})`}
           fields={actionConfig[pending.type].fields}
           confirmLabel={actionConfig[pending.type].confirmLabel}
           tone={actionConfig[pending.type].tone}
